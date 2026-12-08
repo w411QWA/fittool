@@ -1,0 +1,208 @@
+/* ================================================================
+   FitTool 方案 D · 夜间模式（Soft Glyph Dark · macOS 深空炭灰磨砂风）
+   ================================================================ */
+html, body {
+  background: #0b1120 !important;
+  color: #e2e8f0 !important;
+}
+#map { background: #090e1a !important; }
+
+.sidebar {
+  background: rgba(15, 23, 42, 0.94) !important;
+  border-right: 1px solid rgba(148, 163, 184, 0.18) !important;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.48) !important;
+}
+.sidebar::after { display: none !important; }
+.sb-header, .sb-footer {
+  background: rgba(13, 20, 36, 0.98) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+}
+.sidebar h1 { color: #f8fafc !important; text-shadow: none !important; }
+.ver-tag { background: rgba(59, 130, 246, 0.18) !important; color: #93c5fd !important; }
+
+/* 顶部平台胶囊 */
+.pill-keep { background: #059669 !important; color: #fff !important; border: none !important; box-shadow: none !important; }
+.pill-codoon { background: #2563eb !important; color: #fff !important; border: none !important; box-shadow: none !important; }
+.pill-ghost { background: rgba(30, 41, 59, 0.9) !important; color: #cbd5e1 !important; border: 1px solid rgba(148, 163, 184, 0.22) !important; box-shadow: none !important; }
+.pill-ghost:hover { background: rgba(51, 65, 85, 0.9) !important; color: #fff !important; }
+
+/* KPI & 3 步工作流导航 */
+.kpi-cell { background: rgba(30, 41, 59, 0.65) !important; border-color: rgba(148, 163, 184, 0.18) !important; }
+.kpi-cell b { color: #f8fafc !important; }
+.kpi-cell span { color: #94a3b8 !important; }
+
+.sb-stepper {
+  background: rgba(15, 23, 42, 0.85) !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+}
+.sb-step-slider {
+  background: #2563eb !important;
+  box-shadow: 0 3px 12px rgba(37, 99, 235, 0.4) !important;
+}
+.sb-step-btn { color: #94a3b8 !important; }
+.sb-step-btn.active { color: #ffffff !important; }
+
+/* 卡片与表单控件 */
+.sb-card {
+  background: rgba(30, 41, 59, 0.56) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+}
+.sb-card-head { color: #f1f5f9 !important; }
+.mini-field label, .lap-bar label, .inline-count, .tip, .ds-head-label,
+.export-times-hint, .export-hint-detail, .export-time-row span { color: #94a3b8 !important; }
+.sw-item { color: #e2e8f0 !important; }
+
+input[type="number"], input[type="datetime-local"], input[type="date"],
+input[type="text"], input[type="password"], select, #toolbar .tb-search input {
+  background: rgba(11, 18, 34, 0.9) !important;
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  caret-color: #60a5fa;
+}
+input:focus, select:focus {
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22) !important;
+}
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.8); }
+
+/* 通用按钮（夜间深灰磨砂风） */
+button {
+  background: rgba(30, 41, 59, 0.88) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  box-shadow: none !important;
+}
+button:hover {
+  background: rgba(51, 65, 85, 0.92) !important;
+  color: #ffffff !important;
+  filter: none !important;
+}
+.mini-pill { background: rgba(59, 130, 246, 0.16) !important; color: #93c5fd !important; border-color: rgba(59, 130, 246, 0.32) !important; }
+.step-btn { background: rgba(30, 41, 59, 0.86) !important; color: #e2e8f0 !important; border-color: rgba(148, 163, 184, 0.22) !important; }
+.step-btn.step-hi { background: #2563eb !important; color: #ffffff !important; border-color: #2563eb !important; }
+
+.qs-btn {
+  background: rgba(15, 23, 42, 0.78) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+}
+.qs-btn:hover { background: rgba(59, 130, 246, 0.2) !important; color: #fff !important; border-color: rgba(96, 165, 250, 0.45) !important; }
+
+.data-switches-wrap { background: rgba(11, 18, 34, 0.56) !important; border-color: rgba(148, 163, 184, 0.18) !important; }
+.adv-data { background: rgba(11, 18, 34, 0.56) !important; border-color: rgba(148, 163, 184, 0.18) !important; }
+.draw-status { background: rgba(11, 18, 34, 0.6) !important; border-color: rgba(148, 163, 184, 0.2) !important; }
+.draw-status-title { color: #93c5fd !important; }
+.draw-status-row { color: #94a3b8 !important; }
+.draw-status-row b { color: #f8fafc !important; }
+.save-summary-bar { background: rgba(11, 18, 34, 0.6) !important; border-color: rgba(148, 163, 184, 0.24) !important; color: #cbd5e1 !important; }
+.distance-info, .message, .live-info, .set-row { color: #cbd5e1 !important; }
+.message.error { color: #fb7185 !important; }
+
+.locate-diag { background: rgba(30, 41, 59, 0.75) !important; border-color: rgba(96, 165, 250, 0.3) !important; color: #e2e8f0 !important; }
+.locate-diag.warn { background: rgba(245, 158, 11, 0.14) !important; border-color: rgba(245, 158, 11, 0.38) !important; color: #fde68a !important; }
+.locate-diag.ok { background: rgba(16, 185, 129, 0.14) !important; border-color: rgba(16, 185, 129, 0.38) !important; color: #a7f3d0 !important; }
+
+/* 批量变体夜间柔和卡片 */
+.sidebar .batch-box { background: rgba(15, 23, 42, 0.72) !important; border-color: rgba(96, 165, 250, 0.26) !important; }
+.sidebar .batch-box .batch-head { background: transparent !important; border: none !important; color: #93c5fd !important; }
+.sidebar .batch-box .batch-title, .sidebar .batch-box .batch-caret { color: #93c5fd !important; }
+.sidebar .batch-box .batch-row, .sidebar .batch-box .batch-row span { color: #e2e8f0 !important; }
+.sidebar .batch-box .batch-tip { color: #94a3b8 !important; }
+.sidebar .batch-box #batchApply { background: #2563eb !important; color: #ffffff !important; border: none !important; }
+
+/* 主 CTA 按钮 */
+.btn-preview {
+  background: rgba(30, 41, 59, 0.92) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid rgba(148, 163, 184, 0.26) !important;
+}
+.btn-generate {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.42) !important;
+}
+
+/* 顶部悬浮工具栏（深炭磨砂胶囊 + 纯蓝选中态） */
+.tb-group {
+  background: rgba(15, 23, 42, 0.92) !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42) !important;
+}
+.tb-group button {
+  background: transparent !important;
+  color: #cbd5e1 !important;
+  border: none !important;
+}
+.tb-group button:hover {
+  background: rgba(148, 163, 184, 0.14) !important;
+  color: #ffffff !important;
+}
+.tb-mode-slider {
+  background: #2563eb !important;
+  box-shadow: 0 3px 12px rgba(37, 99, 235, 0.45) !important;
+}
+.tb-group button.active, .tb-seg.active { color: #ffffff !important; }
+.tb-group button.tb-danger { color: #fb7185 !important; }
+.tb-group button.tb-danger:hover { background: rgba(244, 63, 94, 0.16) !important; }
+.tb-search-group #addrSearchBtn { background: #2563eb !important; color: #ffffff !important; }
+.tb-select {
+  background: rgba(11, 18, 34, 0.92) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(148, 163, 184, 0.24) !important;
+}
+
+/* 弹层 / 引导条 / Toast（深色炭灰） */
+.saved-files, #toolbar .tb-popup, .addr-results, .preview-chart, .pl-card {
+  background: rgba(15, 23, 42, 0.97) !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5) !important;
+  color: #e2e8f0 !important;
+}
+.saved-files .sf-head { background: rgba(30, 41, 59, 0.85) !important; color: #f1f5f9 !important; border-color: rgba(148, 163, 184, 0.18) !important; }
+.saved-files .sf-item, .saved-item { background: rgba(30, 41, 59, 0.6) !important; border-color: rgba(148, 163, 184, 0.18) !important; }
+.saved-files .sf-item b, .saved-name, .addr-name, .preview-chart h2 { color: #f8fafc !important; }
+.saved-files .sf-item span, .saved-meta, .saved-empty, .pl-desc { color: #94a3b8 !important; }
+.addr-item { border-color: rgba(148, 163, 184, 0.14) !important; color: #e2e8f0 !important; }
+.addr-item:hover { background: rgba(59, 130, 246, 0.14) !important; }
+.addr-coord { color: #60a5fa !important; }
+.tb-popup button#shapeApply, .tb-popup button#basemapApply, .tb-popup button#saveCfgOk {
+  background: #2563eb !important;
+  color: #fff !important;
+  border: none !important;
+}
+.map-guide-pill {
+  background: rgba(15, 23, 42, 0.94) !important;
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.26) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44) !important;
+}
+.map-guide-pill .mg-text { color: #e2e8f0 !important; }
+.map-guide-pill button { background: rgba(148, 163, 184, 0.16) !important; color: #f1f5f9 !important; }
+.map-guide-pill button.mg-primary, .map-guide-pill button.mg-success { background: #2563eb !important; color: #ffffff !important; }
+.shape-tune-bar { background: rgba(15, 23, 42, 0.94) !important; color: #f8fafc !important; }
+.shape-tune-bar button { background: rgba(255, 255, 255, 0.12) !important; color: #fff !important; border: none !important; }
+.shape-tune-bar button.st-done { background: #2563eb !important; color: #fff !important; }
+
+.ft-toast {
+  background: rgba(15, 23, 42, 0.96) !important;
+  color: #f8fafc !important;
+  border-color: rgba(148, 163, 184, 0.24) !important;
+}
+.sidebar-expand-tab {
+  background: rgba(15, 23, 42, 0.94) !important;
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+}
+.theme-toggle-btn .ic-sun { display: inline-flex; color: #fbbf24; }
+.theme-toggle-btn .ic-moon { display: none; }
+#map .leaflet-bar a {
+  background: rgba(15, 23, 42, 0.94) !important;
+  color: #f1f5f9 !important;
+  border-bottom-color: rgba(148, 163, 184, 0.22) !important;
+}
+#map .leaflet-bar a:hover {
+  background: #1e293b !important;
+  color: #ffffff !important;
+}

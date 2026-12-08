@@ -1,0 +1,12 @@
+{
+  "appId": "com.fittool.mobile",
+  "appName": "FitTool",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true
+  }
+}

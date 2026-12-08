@@ -1,0 +1,204 @@
+/* ================================================================
+   FitTool 方案 D · 日间模式（Soft Glyph · macOS 纯净浅色磨砂风）
+   ================================================================ */
+html, body {
+  background: linear-gradient(160deg, #eef2fa 0%, #f6f7fc 55%, #e9f1fb 100%) !important;
+  color: #0f172a !important;
+}
+#map { background: #e8edf6 !important; }
+
+.sidebar {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-right: 1px solid #dbe4f3 !important;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08) !important;
+}
+.sidebar::after { display: none !important; }
+.sb-header, .sb-footer {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border-color: #e2e8f0 !important;
+}
+.sidebar h1 { color: #0f172a !important; text-shadow: none !important; }
+.ver-tag { background: #eef2ff !important; color: #3730a3 !important; }
+
+/* 顶部平台胶囊 */
+.pill-keep { background: #10b981 !important; color: #fff !important; box-shadow: none !important; }
+.pill-codoon { background: #2563eb !important; color: #fff !important; box-shadow: none !important; }
+.pill-ghost { background: #f1f5f9 !important; color: #334155 !important; border: 1px solid #e2e8f0 !important; box-shadow: none !important; }
+.pill-ghost:hover { background: #e2e8f0 !important; }
+
+/* KPI & 3 步工作流导航 */
+.kpi-cell { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+.kpi-cell b { color: #0f172a !important; }
+.kpi-cell span { color: #64748b !important; }
+
+.sb-stepper {
+  background: #f1f5f9 !important;
+  border-color: #e2e8f0 !important;
+}
+.sb-step-slider {
+  background: #0f172a !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.2) !important;
+}
+.sb-step-btn { color: #475569 !important; }
+.sb-step-btn.active { color: #ffffff !important; }
+
+/* 卡片与表单控件 */
+.sb-card {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03) !important;
+}
+.sb-card-head { color: #0f172a !important; }
+.mini-field label, .lap-bar label, .inline-count, .tip, .ds-head-label { color: #64748b !important; }
+.sw-item { color: #1e293b !important; }
+
+input[type="number"], input[type="datetime-local"], input[type="date"],
+input[type="text"], input[type="password"], select, #toolbar .tb-search input {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  caret-color: #2563eb;
+}
+input:focus, select:focus {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+}
+
+/* 通用按钮（方案 D 纯净克制风） */
+button {
+  background: #f1f5f9 !important;
+  color: #1e293b !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: none !important;
+}
+button:hover {
+  background: #e2e8f0 !important;
+  filter: none !important;
+}
+.mini-pill { background: #eff6ff !important; color: #1d4ed8 !important; border-color: #bfdbfe !important; }
+.step-btn { background: #f8fafc !important; color: #334155 !important; border-color: #e2e8f0 !important; }
+.step-btn:hover { background: #f1f5f9 !important; }
+.step-btn.step-hi { background: #0f172a !important; color: #ffffff !important; border-color: #0f172a !important; }
+
+.qs-btn {
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  border: 1px solid #e2e8f0 !important;
+}
+.qs-btn:hover { background: #eff6ff !important; color: #1d4ed8 !important; border-color: #bfdbfe !important; }
+.locate-actions button {
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  border: 1px solid #dbe4f3 !important;
+}
+.locate-actions button:hover { background: #eff6ff !important; color: #1d4ed8 !important; }
+
+.data-switches-wrap { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+.adv-data { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+.draw-status { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+.draw-status-title { color: #0f172a !important; }
+.draw-status-row { color: #64748b !important; }
+.draw-status-row b { color: #0f172a !important; }
+.save-summary-bar { background: #f8fafc !important; border-color: #cbd5e1 !important; color: #334155 !important; }
+.distance-info, .message, .live-info { color: #334155 !important; }
+.message.error { color: #dc2626 !important; }
+
+/* 批量变体柔和浅色 */
+.sidebar .batch-box { background: #f8fafc !important; border-color: #dbe4f3 !important; }
+.sidebar .batch-box .batch-head { background: transparent !important; border: none !important; color: #1e293b !important; }
+.sidebar .batch-box .batch-title, .sidebar .batch-box .batch-caret { color: #1e293b !important; }
+.sidebar .batch-box .batch-row, .sidebar .batch-box .batch-row span { color: #334155 !important; }
+.sidebar .batch-box .batch-tip { color: #64748b !important; }
+.sidebar .batch-box #batchApply { background: #0f172a !important; color: #ffffff !important; border: none !important; }
+
+/* 主 CTA 按钮 */
+.btn-preview {
+  background: #f1f5f9 !important;
+  color: #1e293b !important;
+  border: 1px solid #cbd5e1 !important;
+}
+.btn-preview:hover { background: #e2e8f0 !important; }
+.btn-generate {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.28) !important;
+}
+.btn-generate:hover { filter: brightness(1.06) !important; }
+
+/* 顶部悬浮工具栏（方案 D 磨砂白胶囊 + 炭黑选中态） */
+.tb-group {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border: 1px solid #dbe4f3 !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09) !important;
+}
+.tb-group button {
+  background: transparent !important;
+  color: #334155 !important;
+  border: none !important;
+}
+.tb-group button:hover {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+.tb-mode-slider {
+  background: #0f172a !important;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22) !important;
+}
+.tb-group button.active, .tb-seg.active {
+  color: #ffffff !important;
+}
+.tb-group button.tb-danger { color: #dc2626 !important; }
+.tb-group button.tb-danger:hover { background: #fef2f2 !important; color: #b91c1c !important; }
+.tb-search-group #addrSearchBtn {
+  background: #0f172a !important;
+  color: #ffffff !important;
+}
+.tb-select {
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  border-color: #dbe4f3 !important;
+}
+
+/* 弹层 / 引导条 / Toast（纯净白） */
+.saved-files, #toolbar .tb-popup, .addr-results, .preview-chart, .pl-card {
+  background: rgba(255, 255, 255, 0.98) !important;
+  border-color: #dbe4f3 !important;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14) !important;
+  color: #1e293b !important;
+}
+.tb-popup button#shapeApply, .tb-popup button#basemapApply, .tb-popup button#saveCfgOk {
+  background: #0f172a !important;
+  color: #fff !important;
+  border: none !important;
+}
+.map-guide-pill {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #0f172a !important;
+  border: 1px solid #dbe4f3 !important;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14) !important;
+}
+.map-guide-pill .mg-text { color: #334155 !important; }
+.map-guide-pill button { background: #f1f5f9 !important; color: #1e293b !important; }
+.map-guide-pill button.mg-primary { background: #0f172a !important; color: #ffffff !important; box-shadow: none !important; }
+.map-guide-pill button.mg-success { background: linear-gradient(135deg, #2563eb, #1d4ed8) !important; color: #ffffff !important; }
+.shape-tune-bar {
+  background: rgba(15, 23, 42, 0.92) !important;
+  color: #f8fafc !important;
+}
+.shape-tune-bar button { background: rgba(255, 255, 255, 0.14) !important; color: #fff !important; border: none !important; }
+.shape-tune-bar button.st-done { background: #2563eb !important; color: #fff !important; }
+
+.ft-toast {
+  background: rgba(255, 255, 255, 0.98) !important;
+  color: #0f172a !important;
+  border-color: #dbe4f3 !important;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14) !important;
+}
+.sidebar-expand-tab {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #0f172a !important;
+  border: 1px solid #dbe4f3 !important;
+}
+.theme-toggle-btn .ic-sun { display: none; }
+.theme-toggle-btn .ic-moon { display: inline-flex; }

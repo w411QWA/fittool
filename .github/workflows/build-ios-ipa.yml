@@ -1,0 +1,75 @@
+name: Build iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'fittool-mobile/**'
+      - 'fittool-rewrite/src/**'
+      - '.github/workflows/build-ios-ipa.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate mobile directory
+        id: dirs
+        run: |
+          if [ -f "fittool-mobile/capacitor.config.json" ]; then
+            echo "mobile_dir=fittool-mobile" >> "$GITHUB_OUTPUT"
+          else
+            echo "mobile_dir=." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies & sync Capacitor iOS
+        working-directory: ${{ steps.dirs.outputs.mobile_dir }}
+        run: |
+          npm install
+          if [ -d "../fittool-rewrite/src" ]; then
+            npm run build:web
+          fi
+          npx cap sync ios
+
+      - name: Install CocoaPods
+        working-directory: ${{ steps.dirs.outputs.mobile_dir }}/ios/App
+        run: pod install --repo-update
+
+      - name: Build unsigned iOS archive
+        working-directory: ${{ steps.dirs.outputs.mobile_dir }}/ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$PWD/build/FitTool.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=3.20.80 \
+            CURRENT_PROJECT_VERSION=32080 \
+            archive
+
+      - name: Package IPA
+        working-directory: ${{ steps.dirs.outputs.mobile_dir }}/ios/App
+        run: |
+          mkdir -p build/Payload
+          cp -R build/FitTool.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          zip -qry FitTool-3.20.80-iOS.ipa Payload
+          ls -lh FitTool-3.20.80-iOS.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FitTool-3.20.80-iOS-IPA
+          path: ${{ steps.dirs.outputs.mobile_dir }}/ios/App/build/FitTool-3.20.80-iOS.ipa

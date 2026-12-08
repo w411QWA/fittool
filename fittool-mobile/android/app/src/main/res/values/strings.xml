@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FitTool</string>
+    <string name="title_activity_main">FitTool</string>
+    <string name="package_name">com.fittool.mobile</string>
+    <string name="custom_url_scheme">com.fittool.mobile</string>
+</resources>

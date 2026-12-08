@@ -1,0 +1,3265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0f172a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="FitTool" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<link rel="manifest" href="/manifest.json" />
+<title>Fit Tool · 画路线</title>
+<link rel="stylesheet" href="/vendor/leaflet.css" />
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #ffffff;
+    --ink: #1f2937;
+    --sub: #6b7280;
+    --line: #e5e7eb;
+    --brand: #2563eb;
+    --brand-ink: #ffffff;
+    --ok: #059669;
+    --warn: #dc2626;
+    --chip: #f1f5f9;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: var(--ink); background: var(--bg);
+    overscroll-behavior: none;
+  }
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 300;
+    height: 50px; display: flex; align-items: center; justify-content: flex-start;
+    padding: 0 12px; background: var(--bg); color: #fff;
+  }
+  /* 顶部快捷按钮：撤回 / 清空 / 编辑，从「点选 ▾」里挪出来，排在标题与卡密之间的空位靠右 */
+  .top-acts { margin-left: auto; display: flex; align-items: center; gap: 6px; margin-right: 8px; }
+  .top-btn {
+    border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08);
+    color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 8px; white-space: nowrap;
+  }
+  .top-btn.on { background: rgba(59,130,246,.85); border-color: rgba(59,130,246,.85); }
+  .top-btn.white { background: #fff; color: #1f2430; border-color: #fff; font-weight: 600; }
+  .top-btn.white.on { background: rgba(59,130,246,.95); color: #fff; border-color: rgba(59,130,246,.95); }
+  .brand { font-size: 15px; font-weight: 700; letter-spacing: .5px; }
+  .brand small { font-weight: 400; opacity: .65; font-size: 12px; margin-left: 6px; }
+  .lic-pill {
+    border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08);
+    color: #fff; font-size: 12px; padding: 6px 10px; border-radius: 999px;
+  }
+  .lic-pill.ok { background: var(--ok); border-color: var(--ok); }
+  .lic-pill.bad { background: var(--warn); border-color: var(--warn); }
+  #map {
+    position: fixed; top: 144px; left: 0; right: 0;
+    bottom: var(--panelH, 260px); background: #e8eaed; z-index: 1;
+  }
+  .tools {
+    position: fixed; left: 8px; right: 8px; top: 56px; z-index: 320;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .tools .row { display: flex; gap: 6px; }
+  .tools button {
+    flex: 1; height: 38px; border-radius: 10px; border: none;
+    background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0,0,0,.18); padding: 0;
+  }
+  .tools button:active { transform: scale(.97); }
+  .tools button.on { background: var(--brand); color: #fff; box-shadow: 0 2px 10px rgba(37,99,235,.45); }
+  /* 地址搜索行：搜索框 + 搜索 + 定位（定位到我是独立按钮，和搜索分开） */
+  .search-row input {
+    flex: 1; min-width: 0; height: 38px; border: none; border-radius: 10px; padding: 0 12px;
+    font-size: 13px; color: var(--ink); background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18);
+  }
+  .search-row button { flex: 0 0 58px; }
+  .search-list {
+    position: fixed; left: 8px; right: 8px; top: 146px; z-index: 330;
+    max-height: 40vh; overflow: auto; background: #fff; border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.28); display: none;
+  }
+  .search-list.show { display: block; }
+  .search-list button {
+    display: block; width: 100%; text-align: left; padding: 10px 12px; border: none; background: #fff;
+    font-size: 13px; color: var(--ink); border-bottom: 1px solid #f1f5f9;
+  }
+  .search-list .empty { padding: 10px 12px; font-size: 13px; color: var(--sub); }
+  /* 顶点圆点：可拖动、点一下删除 */
+  .vtx { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #2563eb; box-shadow: 0 0 0 1px rgba(15,23,42,.25); }
+  .vtx.end { border-color: #3b82f6; background: #fff7ed; }
+  .vtx.fix { border-color: #94a3b8; }
+  /* 起点标记 */
+    @keyframes route-dash-flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -28; } }
+  .route-dash { animation: route-dash-flow 1.6s linear infinite; }  .vtx.start { width: 14px; height: 14px; border-color: #3b82f6; background: #3b82f6; box-shadow: 0 0 0 3px rgba(249,115,22,.25); }
+  /* 前进方向箭头 */
+  .dir-arrow i { display: block; width: 18px; height: 18px; }
+  .dir-arrow svg { width: 18px; height: 18px; fill: none; stroke: #3b82f6; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 2px rgba(255,255,255,.9)); }
+  /* 形状中心拖动柄（形状模式下只这一个点，不铺满圆点） */
+  .shape-handle {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: rgba(37,99,235,.14); border: 2px solid rgba(37,99,235,.85);
+    display: flex; align-items: center; justify-content: center; cursor: move;
+  }
+  .shape-handle svg { width: 18px; height: 18px; fill: none; stroke: #2563eb; stroke-width: 2; stroke-linecap: round; }
+  .panel {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 340;
+    background: var(--panel); border-radius: 16px 16px 0 0;
+    box-shadow: 0 -4px 20px rgba(0,0,0,.18);
+    max-height: 88vh; overflow-y: auto; padding: 0 12px calc(12px + env(safe-area-inset-bottom));
+    -webkit-overflow-scrolling: touch;
+  }
+  /* 上拉/下拉面板的抓手：加高热区，手指好按 */
+  .grabber-wrap { padding: 9px 0 7px; touch-action: none; cursor: grab; }
+  .grabber-wrap:active { cursor: grabbing; }
+  .grabber { width: 44px; height: 5px; border-radius: 3px; background: #cbd5e1; margin: 0 auto; pointer-events: none; }
+  .stat {
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    font-size: 12.5px; color: var(--sub); margin-bottom: 8px;
+  }
+  .stat b { color: var(--ink); font-size: 15px; }
+  .expand-btn {
+    margin-left: auto; border: 1px solid var(--line); background: var(--chip);
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--ink); font-weight: 600;
+  }
+  .panel.collapsed .panel-body { display: none; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .tool-menu {
+    flex: 1 1 auto; min-width: 0; height: 38px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; border-radius: 10px; border: none; background: #fff; color: var(--ink);
+    font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.18);
+  }
+  .tools .tool-menu {
+    flex: 0 0 auto; min-width: 112px; height: 38px; padding: 0 14px; border-radius: 999px;
+  }
+  .tool-menu .caret { color: var(--sub); font-size: 12px; margin-left: 8px; }
+  .tool-mask { position: fixed; inset: 0; background: rgba(15,23,42,.42); z-index: 340; opacity: 0; pointer-events: none; transition: opacity .22s ease; }
+  .tool-mask.show { opacity: 1; pointer-events: auto; }
+  .tool-pop {
+    position: fixed; left: 0; right: 0; top: 0; z-index: 360;
+    background: #fff; border-radius: 0 0 16px 16px;
+    padding: calc(6px + env(safe-area-inset-top)) 8px calc(10px + env(safe-area-inset-bottom));
+    box-shadow: 0 14px 34px rgba(0,0,0,.28);
+    max-height: 82vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; row-gap: 6px;
+    transform: translateY(-103%); transition: transform .26s cubic-bezier(.22,.61,.36,1);
+    pointer-events: none;
+  }
+  .tool-pop.show { transform: translateY(0); pointer-events: auto; }
+  .tool-pop .pop-grabber, .tool-pop .tool-sep, .tool-pop .tool-link { grid-column: 1 / -1; }
+  .pop-grabber { padding: 2px 0 8px; display: flex; justify-content: center; touch-action: none; cursor: grab; }
+  .pop-grabber i { display: block; width: 44px; height: 4px; border-radius: 3px; background: #cbd5e1; }
+  .tool-item {
+    width: 100%; height: 42px; display: block; text-align: left; padding: 0 12px;
+    border: none; background: transparent; color: var(--ink); font-size: 14px; font-weight: 500;
+    border-radius: 9px;
+  }
+  .tool-item:active { background: var(--chip); }
+  .tool-item.on { color: var(--brand); font-weight: 700; background: rgba(37,99,235,.08); }
+  .tool-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+  .tool-link { color: var(--brand); font-weight: 600; }
+  .field textarea {
+    width: 100%; border: 1px solid var(--line); border-radius: 9px; background: #fff;
+    padding: 8px 10px; font-size: 13px; color: var(--ink); box-sizing: border-box;
+    font-family: inherit; resize: vertical;
+  }
+.grid.one { grid-template-columns: 1fr; }
+.jit-row { display: flex; align-items: center; gap: 6px; }
+.jit-row input { flex: 1; min-width: 0; }
+.jit-row .jit { flex: 0 0 58px; }
+.jit-row .pm { flex: 0 0 auto; opacity: .6; font-size: 12px; }
+  .grid.three { grid-template-columns: 1fr 1fr auto; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--sub); }
+  .field input, .field select {
+    width: 100%; padding: 9px 10px; font-size: 14px; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 9px; background: #fff;
+  }
+  .field input:focus, .field select:focus { outline: 2px solid rgba(37,99,235,.25); border-color: var(--brand); }
+  .inline-btn { align-self: end; height: 40px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--chip); font-size: 13px; font-weight: 600; }
+  .primary {
+    width: 100%; height: 48px; border: none; border-radius: 12px;
+    background: var(--brand); color: var(--brand-ink); font-size: 16px; font-weight: 700;
+    margin-top: 4px;
+  }
+  .primary:active { transform: scale(.99); }
+  .primary[disabled] { background: #94a3b8; }
+  .msg { margin-top: 8px; font-size: 13px; line-height: 1.55; color: var(--sub); white-space: pre-wrap; }
+  .msg.bad { color: var(--warn); }
+  .msg.ok { color: var(--ok); }
+  summary { font-size: 13px; color: var(--sub); padding: 6px 0; cursor: pointer; }
+  .adv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 0 8px; }
+
+  .sheet {
+    position: fixed; inset: 0; z-index: 380; display: none;
+    background: rgba(15,23,42,.45);
+  }
+  .sheet.show { display: block; animation: mFadeIn .18s ease both; }
+  .sheet .card {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: #fff; border-radius: 16px 16px 0 0;
+    padding: 12px 14px calc(16px + env(safe-area-inset-bottom));
+    max-height: 82vh; overflow-y: auto;
+  }
+  .sheet.show .card { animation: mSheetUp .26s cubic-bezier(.22,1,.36,1) both; }
+  @keyframes mFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes mSheetUp { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes mPopIn { from { opacity: 0; transform: translate(-50%, -10px) scale(.94); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+  @keyframes mGuideUp { from { opacity: 0; transform: translate(-50%, 10px) scale(.95); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+  @keyframes mKpiPop { 0% { transform: scale(1); } 45% { transform: scale(1.18); } 100% { transform: scale(1); } }
+  .rail-btn, .act-bar button, .inline-btn, .seg button, .mini-chip {
+    transition: transform .14s cubic-bezier(.22,1,.36,1), background .18s ease, box-shadow .18s ease;
+  }
+  .rail-btn:active, .act-bar button:active, .inline-btn:active, .seg button:active, .mini-chip:active {
+    transform: scale(.94);
+  }
+  .stat b { display: inline-block; }
+  .stat b.m-kpi-pop { animation: mKpiPop .26s cubic-bezier(.22,1,.36,1); }
+  .m-float-toast {
+    position: fixed;
+    top: calc(58px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 420;
+    max-width: calc(100vw - 32px);
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.92);
+    color: #f8fafc;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28);
+    display: none;
+    align-items: center;
+    gap: 7px;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .m-float-toast.show { display: inline-flex; animation: mPopIn .24s cubic-bezier(.22,1,.36,1) both; }
+  .m-float-toast .mft-dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; flex: 0 0 auto; }
+  .m-float-toast.ok .mft-dot { background: #10b981; }
+  .m-float-toast.bad .mft-dot { background: #f43f5e; }
+  .m-guide-chip {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--panelH, 138px) + 64px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    z-index: 320;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px 6px 12px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    white-space: nowrap;
+    transition: bottom .18s ease, opacity .18s ease;
+    animation: mGuideUp .26s cubic-bezier(.22,1,.36,1) both;
+  }
+  .m-guide-chip.hide { display: none; }
+  .m-guide-chip button {
+    border: none;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+  .m-guide-chip button.mgc-hi {
+    background: linear-gradient(135deg, #0891b2, #2563eb);
+  }
+  .m-guide-chip button:active { transform: scale(.94); }
+  .sheet h3 { margin: 2px 0 10px; font-size: 16px; }
+  .seg { display: flex; gap: 8px; margin-bottom: 10px; }
+  .seg button {
+    flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--chip); font-size: 14px; font-weight: 600; color: var(--ink);
+  }
+  .seg button.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .hint { font-size: 12px; color: var(--sub); line-height: 1.6; margin: 6px 0; }
+  .close { position: absolute; right: 14px; top: 10px; border: none; background: none; font-size: 20px; color: var(--sub); }
+  .search-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .search-row input { flex: 1; }
+  .chip-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .chip-list button {
+    max-width: 100%; text-align: left; font-size: 12px; padding: 8px 10px;
+    border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink);
+  }
+  .leaflet-control-attribution { display: none; }
+
+  /* ===== 移动端深度交互优化样式 ===== */
+  .topbar, .tools { display: none !important; }
+  #map {
+    top: 0 !important;
+    bottom: calc(56px + env(safe-area-inset-bottom)) !important;
+  }
+  .leaflet-bottom.leaflet-left {
+    bottom: calc(var(--panelH, 138px) + env(safe-area-inset-bottom)) !important;
+    left: 6px !important;
+    transition: bottom .15s ease;
+  }
+  .float-search {
+    position: fixed;
+    top: calc(10px + env(safe-area-inset-top));
+    left: 10px;
+    right: 10px;
+    z-index: 325;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 12px;
+    padding: 4px 6px 4px 10px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.22);
+  }
+  .float-search input {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-size: 13.5px;
+    color: var(--ink);
+  }
+  .float-search button {
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    padding: 0 9px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: #f1f5f9;
+    color: #1e293b;
+    flex-shrink: 0;
+  }
+  .float-search button.primary-mini {
+    background: var(--brand);
+    color: #fff;
+  }
+  .float-search button:active { transform: scale(.95); }
+  .search-list {
+    top: calc(58px + env(safe-area-inset-top)) !important;
+    left: 10px !important;
+    right: 10px !important;
+  }
+  .side-rail {
+    position: fixed;
+    right: 10px;
+    top: calc(62px + env(safe-area-inset-top));
+    z-index: 315;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rail-card {
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 12px;
+    padding: 4px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.2);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 48px;
+  }
+  .rail-btn {
+    border: none;
+    background: transparent;
+    color: #334155;
+    border-radius: 8px;
+    padding: 5px 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.15;
+  }
+  .rail-btn .ic { font-size: 15px; line-height: 1.1; }
+  .rail-btn.on {
+    background: var(--brand);
+    color: #fff;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  }
+  .rail-btn:active { transform: scale(.93); }
+  .shape-tune {
+    position: fixed;
+    left: 10px;
+    right: 68px;
+    bottom: calc(var(--panelH, 145px) + 64px);
+    z-index: 325;
+    display: none;
+    align-items: center;
+    gap: 5px;
+    background: rgba(15, 23, 42, 0.92);
+    color: #fff;
+    padding: 6px 8px;
+    border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  }
+  .shape-tune.show { display: flex; }
+  .shape-tune button {
+    flex: 1;
+    height: 30px;
+    border: none;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 0 4px;
+  }
+  .shape-tune button.done {
+    background: #10b981;
+    color: #fff;
+  }
+  .panel {
+    bottom: calc(56px + env(safe-area-inset-bottom)) !important;
+    padding: 0 12px 10px !important;
+    max-height: calc(100vh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+    border-radius: 16px 16px 0 0 !important;
+  }
+  .stat {
+    gap: 8px !important;
+    margin-bottom: 6px !important;
+    font-size: 12px !important;
+  }
+  .stat b { font-size: 14px !important; }
+  .mini-chip {
+    border: 1px solid var(--line);
+    background: #eff6ff;
+    color: var(--brand);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .act-bar {
+    display: flex;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .act-bar button {
+    height: 42px;
+    border: none;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .act-bar button:active { transform: scale(.98); }
+  .act-bar button[disabled] { opacity: .55; }
+  .act-save { flex: 1.15; background: var(--brand); }
+  .act-keep { flex: 1; background: #059669; }
+  .act-codoon { flex: 1; background: #0284c7; }
+  .msg {
+    margin-top: 5px !important;
+    font-size: 12px !important;
+    line-height: 1.4 !important;
+  }
+  .app-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(56px + env(safe-area-inset-bottom));
+    z-index: 370;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  @supports (-webkit-touch-callout: none) {
+    .float-search input, .field input, .field select { font-size: 16px !important; }
+  }
+  .app-nav a {
+    flex: 1;
+    text-decoration: none;
+    color: #64748b;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .app-nav a .nav-ic { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+  .app-nav a.on { color: #2563eb; }
+
+  /* ===== 方案 D (Soft Glyph) 统一 2px 圆角线性图标 + 日间/夜间模式 ===== */
+  .m-ic {
+    width: 16px;
+    height: 16px;
+    display: inline-block;
+    flex: 0 0 auto;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vertical-align: -2px;
+  }
+  .m-ic-lg { width: 18px; height: 18px; }
+  .m-ic-sm { width: 14px; height: 14px; }
+  .float-search {
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(203, 213, 225, 0.85);
+  }
+  .float-search button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 32px;
+    padding: 0 8px;
+  }
+  .float-search button.ic-only { padding: 0; width: 32px; }
+  .rail-card {
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(203, 213, 225, 0.85);
+  }
+  .rail-btn .ic { display: inline-flex; align-items: center; justify-content: center; height: 18px; }
+  .rail-btn.on {
+    background: #0f172a;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28);
+  }
+  .act-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .tool-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .m-guide-chip button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .m-switch-card {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+  }
+  .m-switch-title { font-size: 11px; color: #64748b; margin-bottom: 6px; }
+  .m-switch-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 13px; color: #0f172a; }
+  .m-preview-box {
+    display: none;
+    margin: 0 0 8px;
+    padding: 8px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+  }
+  .m-theme-btn .ic-sun { display: none; }
+  .m-theme-btn .ic-moon { display: inline-block; }
+  body.dark .m-theme-btn .ic-sun { display: inline-block; }
+  body.dark .m-theme-btn .ic-moon { display: none; }
+  @keyframes mThemeSpin {
+    from { transform: rotate(-70deg) scale(.82); opacity: .65; }
+    to { transform: rotate(0deg) scale(1); opacity: 1; }
+  }
+  .m-theme-btn.spin svg { animation: mThemeSpin .32s cubic-bezier(.22,1,.36,1); }
+
+  /* 夜间模式（方案 D 深邃石墨） */
+  body.dark {
+    --bg: #0b1120;
+    --panel: #0f172a;
+    --ink: #f1f5f9;
+    --sub: #94a3b8;
+    --line: rgba(148, 163, 184, 0.22);
+    --chip: #1e293b;
+    color: var(--ink);
+    background: var(--bg);
+  }
+  body.dark #map { background: #0b1120; }
+  body.dark .float-search {
+    background: rgba(15, 23, 42, 0.92);
+    border-color: rgba(148, 163, 184, 0.24);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+  }
+  body.dark .float-search input { color: #f8fafc; }
+  body.dark .float-search input::placeholder { color: #64748b; }
+  body.dark .float-search button { background: #1e293b; color: #e2e8f0; }
+  body.dark .float-search button.primary-mini { background: #2563eb; color: #ffffff; }
+  body.dark .search-list {
+    background: #0f172a;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  }
+  body.dark .search-list button {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-bottom-color: rgba(148, 163, 184, 0.14);
+  }
+  body.dark .rail-card {
+    background: rgba(15, 23, 42, 0.92);
+    border-color: rgba(148, 163, 184, 0.24);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+  }
+  body.dark .rail-btn { color: #cbd5e1; }
+  body.dark .rail-btn.on {
+    background: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(37, 99, 235, 0.45);
+  }
+  body.dark .panel {
+    background: #0f172a;
+    border-top: 1px solid rgba(148, 163, 184, 0.22);
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.48);
+  }
+  body.dark .grabber, body.dark .pop-grabber i { background: #475569; }
+  body.dark .mini-chip {
+    background: rgba(37, 99, 235, 0.22);
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #93c5fd;
+  }
+  body.dark .expand-btn, body.dark .inline-btn {
+    background: #1e293b;
+    border-color: rgba(148, 163, 184, 0.24);
+    color: #e2e8f0;
+  }
+  body.dark .field input,
+  body.dark .field select,
+  body.dark .field textarea,
+  body.dark #searchInput {
+    background: #1e293b !important;
+    border-color: rgba(148, 163, 184, 0.26) !important;
+    color: #f8fafc !important;
+  }
+  body.dark .m-switch-card, body.dark .m-preview-box {
+    background: #162033;
+    border-color: rgba(148, 163, 184, 0.22);
+  }
+  body.dark .m-switch-title { color: #94a3b8; }
+  body.dark .m-switch-grid { color: #e2e8f0; }
+  body.dark .sheet .card, body.dark .tool-pop {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-top: 1px solid rgba(148, 163, 184, 0.22);
+  }
+  body.dark .tool-item { color: #e2e8f0; }
+  body.dark .tool-item:active { background: #1e293b; }
+  body.dark .tool-item.on { background: rgba(37, 99, 235, 0.22); color: #93c5fd; }
+  body.dark .seg button { background: #1e293b; border-color: rgba(148, 163, 184, 0.24); color: #e2e8f0; }
+  body.dark .seg button.on { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+  body.dark .chip-list button { background: #1e293b; border-color: rgba(148, 163, 184, 0.24); color: #e2e8f0; }
+  body.dark .app-nav {
+    background: rgba(15, 23, 42, 0.96);
+    border-top-color: rgba(148, 163, 184, 0.2);
+  }
+  body.dark .app-nav a { color: #94a3b8; }
+  body.dark .app-nav a.on { color: #60a5fa; }
+  body.dark .m-float-toast {
+    background: rgba(30, 41, 59, 0.96);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+  }
+  body.dark #map .leaflet-bar a {
+    background: rgba(15, 23, 42, 0.94);
+    color: #f1f5f9;
+    border-bottom-color: rgba(148, 163, 184, 0.22);
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Fit Tool</div>
+  <div class="top-acts">
+    <button id="topPick" class="top-btn white on" type="button">点选</button>
+    <button id="topFree" class="top-btn white" type="button">手绘</button>
+    <button id="topUndo" class="top-btn" type="button">撤回</button>
+    <button id="topClear" class="top-btn" type="button">清空</button>
+    <button id="topEdit" class="top-btn" type="button">编辑</button>
+  </div>
+  <a href="/" class="lic-pill ok" style="text-decoration:none">桌面版</a>
+</header>
+
+<div id="map"></div>
+
+<!-- 顶部悬浮精简搜索栏 -->
+<div class="float-search">
+  <input id="topSearchInput" type="text" placeholder="搜索地点或粘贴经纬度…" />
+  <button id="topSearchGo" class="primary-mini" type="button">搜索</button>
+  <button id="topLocBtn" class="ic-only" type="button" title="GPS 定位到我" aria-label="GPS 定位到我">
+    <svg class="m-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+  </button>
+  <button id="quickBaseBtn" class="ic-only" type="button" title="切换天地图/高德" aria-label="切换底图">
+    <svg class="m-ic" viewBox="0 0 24 24"><path d="M12 3L3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 18l9 5 9-5"/></svg>
+  </button>
+  <button id="mThemeBtn" class="ic-only m-theme-btn" type="button" title="切换日间/夜间模式" aria-label="切换日间/夜间模式">
+    <svg class="m-ic ic-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    <svg class="m-ic ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</div>
+<div id="topSearchList" class="search-list"></div>
+
+<!-- 右侧悬浮模式与动作栏 -->
+<div class="side-rail">
+  <div class="rail-card">
+    <button id="railPan" class="rail-btn on" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></span><span>浏览</span></button>
+    <button id="railPick" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg></span><span>点选</span></button>
+    <button id="railFree" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg></span><span>手绘</span></button>
+    <button id="railEdit" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/></svg></span><span>调点</span></button>
+  </div>
+  <div class="rail-card">
+    <button id="railUndo" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></span><span>撤回</span></button>
+    <button id="railShape" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><rect x="7" y="9.5" width="10" height="5" rx="2.5"/></svg></span><span>形状</span></button>
+    <button id="railClose" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1.3l2.6-2.6a5 5 0 0 0-7.1-7.1l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.1-.3L4.3 13.3a5 5 0 0 0 7.1 7.1l1.5-1.5"/></svg></span><span>闭合</span></button>
+    <button id="railMore" class="rail-btn" type="button"><span class="ic"><svg class="m-ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></span><span>更多</span></button>
+  </div>
+</div>
+
+<!-- 顶部浮动轻提示与空路线引导浮条 -->
+<div id="mFloatToast" class="m-float-toast"><span class="mft-dot"></span><span id="mFloatToastTxt"></span></div>
+<div id="mGuideChip" class="m-guide-chip">
+  <span>快速开始：</span>
+  <button id="mGuideTrackBtn" type="button" class="mgc-hi"><svg class="m-ic m-ic-sm" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/></svg>套 400m 跑道</button>
+  <button id="mGuideLocBtn" type="button"><svg class="m-ic m-ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>定位</button>
+</div>
+
+<!-- 形状对齐实时旋转条 -->
+<div id="shapeTuneBar" class="shape-tune">
+  <button type="button" data-rot="-15">⟲-15°</button>
+  <button type="button" data-rot="-5">-5°</button>
+  <button type="button" data-rot="5">+5°</button>
+  <button type="button" data-rot="15">⟳+15°</button>
+  <button type="button" class="done" id="shapeTuneDone">✔ 完成</button>
+</div>
+
+<div class="tools" style="display:none">
+  <div class="row">
+    <button id="toolBtn" class="tool-menu" type="button" aria-haspopup="true" aria-expanded="false">
+      <span id="toolLabel">工具</span>
+      <span class="caret">▾</span>
+    </button>
+  </div>
+  <div class="row" id="legacyTools" style="display:none">
+    <button id="modePick" type="button">点选</button>
+    <button id="modeFree" type="button">手绘</button>
+    <button id="shapeBtn" type="button">形状</button>
+    <button id="editBtn" type="button">编辑：关</button>
+    <button id="undoBtn" type="button">撤回</button>
+    <button id="closeBtn" type="button">闭合</button>
+    <button id="reverseBtn" type="button">反向</button>
+    <button id="clearBtn" type="button">清空</button>
+    <button id="baseBtn" type="button">底图</button>
+    <button id="locBtn" type="button">定位</button>
+    <button id="savedBtn" type="button">收藏</button>
+    <button id="dataBtn" type="button">数据</button>
+  </div>
+</div>
+
+<div id="toolMask" class="tool-mask"></div>
+<div id="toolPop" class="tool-pop">
+  <div class="pop-grabber" id="popGrabber"><i></i></div>
+  <button class="tool-item" type="button" data-act="shape"><svg class="m-ic" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/></svg><span>形状生成（400m 跑道等）</span></button>
+  <button class="tool-item" type="button" data-act="base"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 3L3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 18l9 5 9-5"/></svg><span>切换底图（天地图 / 高德）</span></button>
+  <button class="tool-item" type="button" data-act="saved"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9L12 3z"/></svg><span>收藏路线管理</span></button>
+  <button class="tool-item" type="button" data-act="data"><svg class="m-ic" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>自定义里程/心率/步频</span></button>
+  <button class="tool-item" type="button" data-act="reverse"><svg class="m-ic" viewBox="0 0 24 24"><path d="M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4"/></svg><span>路线反向（起终点互换）</span></button>
+  <button class="tool-item" type="button" data-act="close"><svg class="m-ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1.3l2.6-2.6a5 5 0 0 0-7.1-7.1l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.1-.3L4.3 13.3a5 5 0 0 0 7.1 7.1l1.5-1.5"/></svg><span>首尾闭合路线</span></button>
+  <div class="tool-sep"></div>
+  <button class="tool-item" type="button" data-act="clear" style="color:#dc2626;font-weight:700"><svg class="m-ic" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>清空当前路线</span></button>
+</div>
+
+<section class="panel collapsed" id="panel">
+  <div class="grabber-wrap" id="grabberWrap"><div class="grabber"></div></div>
+  <div class="stat">
+    <span><b id="statPts">0</b>点</span>
+    <span>单圈 <b id="statLapKm">0.00</b>km</span>
+    <span><b id="statLap">1</b>圈</span>
+    <span>总 <b id="statTotal">0.00</b>km</span>
+    <button class="mini-chip" id="quickLapBtn" type="button">+1圈</button>
+    <button class="expand-btn" id="expandBtn" type="button" style="margin-left:0">参数 ▾</button>
+  </div>
+
+  <div class="panel-body" id="panelBody">
+    <div class="grid three">
+      <div class="field">
+        <span>圈数</span>
+        <input id="lapCount" type="number" min="0.1" max="200" step="0.1" value="1" inputmode="decimal" />
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button class="inline-btn" id="lapAddBtn" type="button" style="flex:1">加一圈</button>
+      <button class="inline-btn" id="lapHalfBtn" type="button" style="flex:1">加半圈</button>
+    </div>
+
+    <div class="grid">
+      <div class="field">
+        <span>开始时间</span>
+        <input id="startTime" type="datetime-local" />
+      </div>
+      <div class="field">
+        <span>配速（分 / 秒 每公里）</span>
+        <div style="display:flex;gap:6px">
+          <input id="paceMin" type="number" min="1" max="30" step="1" value="7" inputmode="numeric" />
+          <input id="paceSec" type="number" min="0" max="59" step="1" value="0" inputmode="numeric" />
+        </div>
+      </div>
+    </div>
+
+    <div class="grid three">
+      <div class="field">
+        <span>份数</span>
+        <input id="count" type="number" min="1" max="10" step="1" value="1" inputmode="numeric" />
+      </div>
+      <div class="field">
+        <span>起点偏移 ± （米）</span>
+        <input id="offset" type="number" min="0" max="100" step="1" value="10" inputmode="numeric" />
+      </div>
+      <div class="field">
+        <span>配速波动 ± (秒)</span>
+        <input id="paceJit" type="number" min="0" max="120" step="5" value="15" inputmode="numeric" />
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="field">
+        <span>配速曲线形态</span>
+        <select id="paceMode">
+          <option value="smooth">平滑（现状，速度缓变）</option>
+          <option value="step" selected>棱角（分段阶跃，硬拐点）</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid three">
+      <div class="field">
+        <span>起始日期</span>
+        <input id="batchStartDate" type="date" />
+      </div>
+      <div class="field">
+        <span>每份间隔（天）</span>
+        <input id="batchDayGap" type="number" min="0" max="30" step="1" value="1" inputmode="numeric" />
+      </div>
+      <div class="field">
+        <span>导出格式</span>
+        <select id="exportFmt">
+          <option value="fit">FIT（Keep）</option>
+          <option value="tcx">TCX</option>
+          <option value="gpx">GPX</option>
+        </select>
+      </div>
+    </div>
+
+    <details>
+      <summary>高级参数与数据开关（不填按自动）</summary>
+      <div class="adv">
+        <div class="field"><span>静息心率</span><input id="hrRest" type="number" min="40" max="120" step="1" value="60" inputmode="numeric" /></div>
+        <div class="field"><span>最大心率</span><input id="hrMax" type="number" min="120" max="220" step="1" value="180" inputmode="numeric" /></div>
+        <div class="field"><span>体重 kg</span><input id="weight" type="number" min="30" max="150" step="1" value="65" inputmode="numeric" /></div>
+        <div class="field"><span>身高 cm（选填）</span><input id="heightCm" type="number" min="120" max="220" step="1" placeholder="如 175" inputmode="numeric" /></div>
+        <div class="field"><span>平均步频 spm</span><input id="cadence" type="number" min="120" max="230" step="1" placeholder="自动" inputmode="numeric" /></div>
+        <div class="field"><span>爬升 米</span><input id="ascent" type="number" min="0" max="2000" step="1" placeholder="留空 = 0" inputmode="numeric" /></div>
+        <div class="field"><span>GPS 漂移 ± 米</span><input id="drift" type="number" min="0" max="20" step="0.5" value="1.5" inputmode="decimal" /></div>
+      </div>
+      <div class="m-switch-card">
+        <div class="m-switch-title">数据开关（不戴手表可关掉心率；操场默认 0 爬升）</div>
+        <div class="m-switch-grid">
+          <label style="display:flex;align-items:center;gap:6px"><input id="optHr" type="checkbox" checked style="width:16px;height:16px;margin:0" />心率</label>
+          <label style="display:flex;align-items:center;gap:6px"><input id="optAscent" type="checkbox" checked style="width:16px;height:16px;margin:0" />爬升高度</label>
+          <label style="display:flex;align-items:center;gap:6px"><input id="optPower" type="checkbox" checked style="width:16px;height:16px;margin:0" />功率</label>
+          <label style="display:flex;align-items:center;gap:6px"><input id="optDynamics" type="checkbox" checked style="width:16px;height:16px;margin:0" />触地/振幅</label>
+          <label style="grid-column:1/-1;display:flex;align-items:center;gap:6px"><input id="optRandomStart" type="checkbox" checked style="width:16px;height:16px;margin:0" />闭合环随机起终点（每次换起点位置）</label>
+        </div>
+      </div>
+    </details>
+    <div style="display:flex;gap:8px;margin-top:8px;margin-bottom:4px">
+      <button class="inline-btn" id="previewBtn2" type="button" style="flex:1">预览曲线</button>
+      <button class="inline-btn" id="saveOnlyBtn" type="button" style="flex:1">收藏当前路线</button>
+    </div>
+    <div id="previewBox" class="m-preview-box"></div>
+  </div>
+
+  <div class="act-bar">
+    <button class="act-save" id="genBtn" type="button"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="genBtnTxt">保存 FIT</span></button>
+    <button class="act-keep" id="quickKeepBtn" type="button"><svg class="m-ic" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>直传 Keep</span></button>
+    <button class="act-codoon" id="quickCodoonBtn" type="button"><svg class="m-ic" viewBox="0 0 24 24"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg><span>直传咕咚</span></button>
+  </div>
+  <div class="msg" id="msg">浏览模式：单指自由拖动地图找位置，点右侧「手绘 / 点选 / 形状」开始画线。</div>
+</section>
+
+<!-- 统一底部应用导航栏 -->
+<nav class="app-nav">
+  <a href="/draw" class="on"><span class="nav-ic"><svg class="m-ic m-ic-lg" viewBox="0 0 24 24"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z"/><path d="M9 3v15M15 6v15"/></svg></span><span>画路线</span></a>
+  <a href="/m.html"><span class="nav-ic"><svg class="m-ic m-ic-lg" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span>Keep</span></a>
+  <a href="/codoon-upload.html"><span class="nav-ic"><svg class="m-ic m-ic-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3 6.3-2.1z"/></svg></span><span>咕咚</span></a>
+</nav>
+
+  <!-- 形状面板 -->
+<div class="sheet" id="shapeSheet">
+  <div class="card">
+    <button class="close" data-close="shapeSheet" type="button">×</button>
+    <h3>一键生成形状</h3>
+    <div class="seg" id="shapeSeg">
+      <button data-type="track" class="on" type="button">标准跑道</button>
+      <button data-type="circle" type="button">圆形</button>
+      <button data-type="ellipse" type="button">椭圆</button>
+    </div>
+    <div id="shapeTrackRow">
+      <div class="grid">
+        <div class="field"><span>直道（米）</span><input id="straight" type="number" min="0" max="500" step="0.1" value="84.4" inputmode="decimal" /></div>
+        <div class="field"><span>弯道半径（米）</span><input id="radius" type="number" min="5" max="200" step="0.5" value="36.5" inputmode="decimal" /></div>
+      </div>
+    </div>
+    <div id="shapeCircleRow" style="display:none">
+      <div class="field"><span>半径（米）</span><input id="circleR" type="number" min="5" max="500" step="1" value="60" inputmode="numeric" /></div>
+    </div>
+    <div id="shapeEllipseRow" style="display:none">
+      <div class="grid">
+        <div class="field"><span>长半轴（米）</span><input id="ellA" type="number" min="5" max="500" step="1" value="80" inputmode="numeric" /></div>
+        <div class="field"><span>短半轴（米）</span><input id="ellB" type="number" min="5" max="500" step="1" value="50" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="field"><span>朝向（度）</span><input id="angle" type="number" min="0" max="359" step="15" value="0" inputmode="numeric" /></div>
+      <div class="field"><span>点间距（米）</span><input id="step" type="number" min="8" max="60" step="1" value="25" inputmode="numeric" /></div>
+    </div>
+    <div class="hint" id="shapeInfo">—</div>
+    <button class="primary" id="shapeApply" type="button">生成并放进地图</button>
+  </div>
+</div>
+
+<!-- 底图面板 -->
+<div class="sheet" id="baseSheet">
+  <div class="card">
+    <button class="close" data-close="baseSheet" type="button">×</button>
+    <h3>选择底图</h3>
+    <div class="seg" id="baseSeg" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button data-base="gaode-sat" type="button">高德卫星(仅地名)</button>
+      <button data-base="gaode" type="button">高德路网</button>
+      <button data-base="tianditu" class="on" type="button">天地图影像</button>
+      <button data-base="tianditu-vec" type="button">天地图矢量</button>
+    </div>
+    <div class="hint">高德卫星已去除杂乱路网白线、仅保留中文地名（免 key、加载快，自动 GCJ-02 纠偏，导出 FIT 自动转回标准 WGS-84）；天地图影像/矢量带中文注记。底图选择会自动记住。</div>
+  </div>
+</div>
+
+<!-- 搜地点面板 -->
+<div class="sheet" id="searchSheet">
+  <div class="card">
+    <button class="close" data-close="searchSheet" type="button">×</button>
+    <h3>搜地点</h3>
+    <div class="search-row">
+      <input id="searchInput" type="text" placeholder="如：武汉大学、福州金山寺" style="padding:9px 10px;border:1px solid #e5e7eb;border-radius:9px;font-size:14px" />
+      <button class="inline-btn" id="searchGo" type="button">搜</button>
+    </div>
+    <div class="chip-list" id="searchList"></div>
+  </div>
+</div>
+
+<!-- 收藏面板 -->
+<div class="sheet" id="savedSheet">
+  <div class="card">
+    <button class="close" data-close="savedSheet" type="button">×</button>
+    <h3>收藏的路线</h3>
+    <div id="savedList" style="max-height:52vh;overflow:auto"></div>
+    <button class="primary" id="saveCurBtn" type="button">收藏当前路线</button>
+  </div>
+</div>
+
+<!-- 数据自定义面板（和电脑版同一套参数） -->
+<div class="sheet" id="dataSheet">
+  <div class="card">
+    <button class="close" data-close="dataSheet" type="button">×</button>
+    <h3>数据自定义（留空 = 自动）</h3>
+    <div class="grid one">
+      <div class="field"><span>目标里程 km</span>
+        <div class="jit-row"><input id="tgtDistance" type="number" min="0.3" max="100" step="0.01" placeholder="自动" inputmode="decimal" /><span class="pm">+</span><input id="tgtDistanceJit" class="jit" type="number" min="0" max="50" step="0.01" placeholder="0.05" inputmode="decimal" /></div>
+      </div>
+    </div>
+    <div class="grid one">
+      <div class="field"><span>平均心率 bpm</span>
+        <div class="jit-row"><input id="tgtAvgHr" type="number" min="70" max="200" step="1" placeholder="自动" inputmode="numeric" /><span class="pm">±</span><input id="tgtAvgHrJit" class="jit" type="number" min="0" max="40" step="1" placeholder="3" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div class="grid one">
+      <div class="field"><span>平均步频 spm</span>
+        <div class="jit-row"><input id="tgtCadence" type="number" min="120" max="230" step="1" placeholder="自动" inputmode="numeric" /><span class="pm">±</span><input id="tgtCadenceJit" class="jit" type="number" min="0" max="30" step="1" placeholder="3" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div class="grid one">
+      <div class="field"><span>爬升高度 米</span>
+        <div class="jit-row"><input id="tgtAscent" type="number" min="1" max="2000" step="1" placeholder="留空 = 0" inputmode="numeric" /><span class="pm">+</span><input id="tgtAscentJit" class="jit" type="number" min="0" max="200" step="1" placeholder="4" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div class="grid one">
+      <div class="field"><span>平均功率 瓦</span>
+        <div class="jit-row"><input id="tgtPower" type="number" min="60" max="600" step="1" placeholder="自动" inputmode="numeric" /><span class="pm">±</span><input id="tgtPowerJit" class="jit" type="number" min="0" max="100" step="1" placeholder="8" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div class="grid one">
+      <div class="field"><span>消耗 千卡</span>
+        <div class="jit-row"><input id="tgtCalories" type="number" min="5" max="5000" step="1" placeholder="按体重自动" inputmode="numeric" /><span class="pm">±</span><input id="tgtCaloriesJit" class="jit" type="number" min="0" max="500" step="1" placeholder="15" inputmode="numeric" /></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button class="inline-btn" id="pvValuesBtn" type="button" style="flex:1">预览数值</button>
+      <button class="inline-btn" id="pvClearBtn" type="button" style="flex:0 0 auto">清空</button>
+    </div>
+    <div class="hint" id="dataHint">填了就按你填的数生成，不填按算法自动算。里程和爬升标「+」表示只向上浮动（绝不低于目标，标 2km 不会跑成 1.9x）；爬升留空默认为 0。</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var K='ft_recent_generated_fits_v1';
+  window.FitToolMobile={
+    isNative:false,platform:'web',version:'3.20.80-pwa',
+    getRecentGeneratedFits:function(){try{var a=JSON.parse(localStorage.getItem(K)||'[]');return Array.isArray(a)?a:[];}catch(e){return[];}},
+    rememberFit:function(name,b64){try{var a=this.getRecentGeneratedFits();localStorage.setItem(K,JSON.stringify([{name:name,data:b64,time:Date.now()}].concat(a.filter(function(x){return x.name!==name;})).slice(0,3)));}catch(e){}}
+  };
+})();
+</script>
+<script src="/vendor/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var MLS = 111320;
+  var LIC_KEY = "fit_tool_license_code";
+  var ROUTE_KEY = "fit_draw_last_route_v1";
+  var SAVED_KEY = "fit_draw_saved_routes_v1";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- 地图 ----------
+  var map = L.map("map", { zoomControl: false, attributionControl: false, inertia: false, inertiaDeceleration: 0 }).setView([30.54, 114.36], 14);
+  L.control.zoom({ position: "bottomleft" }).addTo(map);
+
+  var BASE_KEY = "ft_mobile_basemap_v1";
+  var TILE_PREFIX = (window.FitToolMobile && window.FitToolMobile.platform === "ios") ? "fttile://" : "/api/";
+
+  function makeProxyTile(tplFn, opts) {
+    var Layer = L.TileLayer.extend({
+      getTileUrl: function (c) {
+        return tplFn(c);
+      }
+    });
+    return new Layer("", Object.assign({ maxZoom: 19, maxNativeZoom: 18, minZoom: 3 }, opts || {}));
+  }
+
+  function gaodeLayer() {
+    return makeProxyTile(function (c) {
+      var sub = ((c.x + c.y) % 4) + 1;
+      var tpl =
+        "https://webrd0" + sub + ".is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=" +
+        c.x + "&y=" + c.y + "&z=" + c.z;
+      return TILE_PREFIX + "tile?u=" + encodeURIComponent(tpl);
+    });
+  }
+
+  function gaodeSatLayer() {
+    var sat = makeProxyTile(function (c) {
+      var sub = ((c.x + c.y) % 4) + 1;
+      var tpl =
+        "https://webst0" + sub + ".is.autonavi.com/appmaptile?style=6&x=" +
+        c.x + "&y=" + c.y + "&z=" + c.z;
+      return TILE_PREFIX + "tile?u=" + encodeURIComponent(tpl);
+    });
+    var lbl = makeProxyTile(function (c) {
+      var sub = ((c.x + c.y) % 4) + 1;
+      var tpl =
+        "https://webst0" + sub + ".is.autonavi.com/appmaptile?style=8&ltype=4&x=" +
+        c.x + "&y=" + c.y + "&z=" + c.z;
+      return TILE_PREFIX + "tile?u=" + encodeURIComponent(tpl);
+    }, { zIndex: 2 });
+    return L.layerGroup([sat, lbl]);
+  }
+
+  function tiandituLayer(vec) {
+    var mainCode = vec ? "vec" : "img";
+    var ovCode = vec ? "cva" : "cia";
+    var main = makeProxyTile(function (c) {
+      return TILE_PREFIX + "tile-proxy?layer=" + mainCode + "&x=" + c.x + "&y=" + c.y + "&z=" + c.z;
+    }, { maxZoom: 20, maxNativeZoom: 18 });
+    var ov = makeProxyTile(function (c) {
+      return TILE_PREFIX + "tile-proxy?layer=" + ovCode + "&x=" + c.x + "&y=" + c.y + "&z=" + c.z;
+    }, { maxZoom: 20, maxNativeZoom: 18, zIndex: 2 });
+    return L.layerGroup([main, ov]);
+  }
+
+  function buildBaseLayer(name) {
+    if (name === "gaode-sat") return gaodeSatLayer();
+    if (name === "gaode") return gaodeLayer();
+    if (name === "tianditu-vec") return tiandituLayer(true);
+    return tiandituLayer(false);
+  }
+
+  function isGcjName(name) {
+    return String(name || "").indexOf("gaode") === 0;
+  }
+
+  var savedBase = "";
+  try { savedBase = localStorage.getItem(BASE_KEY) || ""; } catch (e) {}
+  var validBases = ["gaode-sat", "gaode", "tianditu", "tianditu-vec"];
+  var baseName = validBases.indexOf(savedBase) >= 0 ? savedBase : "gaode-sat";
+  var baseLayer = buildBaseLayer(baseName).addTo(map);
+  document.querySelectorAll("#baseSeg button").forEach(function (b) {
+    b.classList.toggle("on", b.getAttribute("data-base") === baseName);
+  });
+
+  function switchBase(name) {
+    var nextName = validBases.indexOf(name) >= 0 ? name : "gaode-sat";
+    var wasGcj = isGcjName(baseName);
+    baseName = nextName;
+    var nowGcj = isGcjName(baseName);
+    try { localStorage.setItem(BASE_KEY, baseName); } catch (e) {}
+    document.querySelectorAll("#baseSeg button").forEach(function (b) {
+      b.classList.toggle("on", b.getAttribute("data-base") === baseName);
+    });
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseLayer = buildBaseLayer(baseName).addTo(map);
+    if (wasGcj !== nowGcj) {
+      var c = map.getCenter();
+      var nc = nowGcj ? wgs84ToGcj02(c.lat, c.lng) : gcj02ToWgs84(c.lat, c.lng);
+      map.setView([nc.lat, nc.lng], map.getZoom(), { animate: false });
+      if (pts.length) {
+        pts = nowGcj ? wgs84PointsToGcj(pts) : gcjPointsToWgs84(pts);
+        if (shapeCenter) {
+          shapeCenter = nowGcj
+            ? wgs84ToGcj02(shapeCenter.lat, shapeCenter.lng)
+            : gcj02ToWgs84(shapeCenter.lat, shapeCenter.lng);
+        }
+        draw(true);
+      }
+      if (locMarker && locMarker._wgs) {
+        var ml = nowGcj ? wgs84ToGcj02(locMarker._wgs.lat, locMarker._wgs.lng) : locMarker._wgs;
+        locMarker.setLatLng([ml.lat, ml.lng]);
+      }
+    }
+  }
+
+  // ---------- 路线 ----------
+  var pts = [];
+  var line = null;
+  var haloLine = null;
+  var dashLine = null;
+  var mode = "pan";         // pan = 浏览拖动；pick = 点选；free = 手绘；edit = 调点/平移
+  var vtx = [];             // 顶点圆点
+  var VTX_MAX = 16;         // 点数超过这个就抽稀显示，不铺满整条线
+  var draggingVtx = false;
+  var editMode = false;     // 编辑模式：拖圆点/点删点/拖中心柄平移整条线
+  var freeDrawing = false;
+  var strokeMarks = [];     // 每一笔手绘在 pts 里的起始下标，撤回时整笔删掉
+  var shapeMode = false;    // true = 当前路线是形状生成的（只显示一个中心拖动柄）
+  var shapeCenter = null;   // 形状当前中心点（平移后同步更新，旋转时围绕它转）
+  var lastClearedPts = null; // 刚刚清空前的路线备份（支持一键撤回清空）
+
+  // ---- 坐标转换：高德底图是 GCJ-02，FIT 要 WGS84 ----
+  var GCJ_A = 6378245.0, GCJ_EE = 0.00669342162296594323;
+  function outOfChina(lat, lng) {
+    return !(lng > 73.66 && lng < 135.05 && lat > 3.86 && lat < 53.55);
+  }
+  function gcjTLat(x, y) {
+    var r = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    r += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    r += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+    r += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320.0 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+    return r;
+  }
+  function gcjTLng(x, y) {
+    var r = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    r += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+    r += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+    r += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+    return r;
+  }
+  function wgs84ToGcj02(lat, lng) {
+    if (outOfChina(lat, lng)) return { lat: lat, lng: lng };
+    var dLat = gcjTLat(lng - 105.0, lat - 35.0);
+    var dLng = gcjTLng(lng - 105.0, lat - 35.0);
+    var radLat = lat / 180.0 * Math.PI;
+    var magic = Math.sin(radLat);
+    magic = 1 - GCJ_EE * magic * magic;
+    var sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / ((GCJ_A * (1 - GCJ_EE)) / (magic * sqrtMagic) * Math.PI);
+    dLng = (dLng * 180.0) / (GCJ_A / sqrtMagic * Math.cos(radLat) * Math.PI);
+    return { lat: lat + dLat, lng: lng + dLng };
+  }
+  function gcj02ToWgs84(lat, lng) {
+    if (outOfChina(lat, lng)) return { lat: lat, lng: lng };
+    var wLat = lat, wLng = lng;
+    for (var i = 0; i < 3; i++) {
+      var g = wgs84ToGcj02(wLat, wLng);
+      var dLat = lat - g.lat, dLng = lng - g.lng;
+      wLat += dLat; wLng += dLng;
+      if (Math.abs(dLat) < 1e-9 && Math.abs(dLng) < 1e-9) break;
+    }
+    return { lat: wLat, lng: wLng };
+  }
+  // 当前底图是不是高德（高德路网与高德卫星均为 GCJ-02）
+  function basemapIsGcj() { return isGcjName(baseName); }
+  // 出文件前转 WGS84
+  function gcjPointsToWgs84(list) {
+    return (list || []).map(function (p) {
+      var q = gcj02ToWgs84(p.lat, p.lng);
+      return { lat: q.lat, lng: q.lng };
+    });
+  }
+  function wgs84PointsToGcj(list) {
+    return (list || []).map(function (p) {
+      var q = wgs84ToGcj02(p.lat, p.lng);
+      return { lat: q.lat, lng: q.lng };
+    });
+  }
+  function pointsToWgs84(list) {
+    return basemapIsGcj() ? gcjPointsToWgs84(list) : (list || []).slice();
+  }
+  function pointsToBasemap(list) {
+    return basemapIsGcj() ? wgs84PointsToGcj(list) : (list || []).slice();
+  }
+
+  function haversine(a, b) {
+    var R = 6371000, rad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  function routeMeters() {
+    var t = 0;
+    for (var i = 1; i < pts.length; i++) t += haversine(pts[i - 1], pts[i]);
+    return t;
+  }
+
+  // ---- Catmull-Rom 平滑：把硬折角变成自然弧线 ----
+  // 地图上画线、生成轨迹都用它，避免「一笔一条折线」的僵硬感
+  function crAt(p0, p1, p2, p3, t) {
+    var t2 = t * t, t3 = t2 * t;
+    return {
+      lat: 0.5 * ((2 * p1.lat) + (-p0.lat + p2.lat) * t +
+        (2 * p0.lat - 5 * p1.lat + 4 * p2.lat - p3.lat) * t2 +
+        (-p0.lat + 3 * p1.lat - 3 * p2.lat + p3.lat) * t3),
+      lng: 0.5 * ((2 * p1.lng) + (-p0.lng + p2.lng) * t +
+        (2 * p0.lng - 5 * p1.lng + 4 * p2.lng - p3.lng) * t2 +
+        (-p0.lng + 3 * p1.lng - 3 * p2.lng + p3.lng) * t3)
+    };
+  }
+
+  // 把插值点限制在「p1-p2 弦线」附近：平滑只允许小幅圆角，不允许整条线被甩出去
+  function clampNearChord(pt, a, b, maxOffM) {
+    var mLat = 111320, mLng = 111320 * Math.cos(a.lat * Math.PI / 180);
+    var ax = a.lng * mLng, ay = a.lat * mLat;
+    var bx = b.lng * mLng, by = b.lat * mLat;
+    var px = pt.lng * mLng, py = pt.lat * mLat;
+    var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    if (l2 <= 0) return pt;
+    var u = ((px - ax) * dx + (py - ay) * dy) / l2;
+    u = Math.max(0, Math.min(1, u));
+    var fx = ax + dx * u, fy = ay + dy * u;
+    var ox = px - fx, oy = py - fy;
+    var d = Math.sqrt(ox * ox + oy * oy);
+    if (d <= maxOffM || d < 1e-9) return pt;
+    var k = maxOffM / d;
+    return { lat: (fy + oy * k) / mLat, lng: (fx + ox * k) / mLng };
+  }
+
+  // 三点是否接近一条直线（转角小于 10°）：直线段就别再做圆弧，否则直线会被拉弯
+  function nearlyStraight(a, b, c) {
+    if (!a || !b || !c) return false;
+    var m = 111320, mLng = 111320 * Math.cos(b.lat * Math.PI / 180);
+    var v1x = (b.lng - a.lng) * mLng, v1y = (b.lat - a.lat) * m;
+    var v2x = (c.lng - b.lng) * mLng, v2y = (c.lat - b.lat) * m;
+    var l1 = Math.sqrt(v1x * v1x + v1y * v1y), l2 = Math.sqrt(v2x * v2x + v2y * v2y);
+    if (l1 < 1e-6 || l2 < 1e-6) return true;
+    var cosv = (v1x * v2x + v1y * v2y) / (l1 * l2);
+    return Math.abs(cosv) > 0.985;
+  }
+
+  function smoothPath(src, segMeters) {
+    if (!src || src.length < 3) return src ? src.slice() : [];
+    var n = src.length;
+    var closed = haversine(src[0], src[n - 1]) < 3;
+    var out = [];
+    var seg = segMeters || 8;
+    // 端点用镜像控制点，避免末端向外甩出小尖刺（这就是以前拖到最后会鼓一个角的原因）
+    function mirror(a, b) { return { lat: 2 * a.lat - b.lat, lng: 2 * a.lng - b.lng }; }
+    for (var i = 0; i < n - 1; i++) {
+      var p1 = src[i], p2 = src[i + 1];
+      var p0, p3;
+      if (closed) {
+        p0 = i > 0 ? src[i - 1] : src[n - 2];
+        p3 = i + 2 < n ? src[i + 2] : src[1];
+      } else {
+        p0 = i > 0 ? src[i - 1] : mirror(p1, p2);
+        p3 = i + 2 < n ? src[i + 2] : mirror(p2, p1);
+      }
+      // 两侧都是直线：这一整段就是直线，插值只会把它拉弯，直接跳过
+      if (nearlyStraight(p0, p1, p2) && nearlyStraight(p1, p2, p3)) {
+        out.push({ lat: p1.lat, lng: p1.lng });
+        continue;
+      }
+      var d = haversine(p1, p2);
+      var steps = Math.max(1, Math.min(24, Math.ceil(d / seg)));
+      // 允许的最大圆角外扩：不超过 1 米，也不超过段长的 12%
+      var maxOff = Math.min(1.0, d * 0.12);
+      for (var j = 0; j < steps; j++) {
+        out.push(clampNearChord(crAt(p0, p1, p2, p3, j / steps), p1, p2, maxOff));
+      }
+    }
+    out.push({ lat: src[n - 1].lat, lng: src[n - 1].lng });
+    return out;
+  }
+
+  // 生成用：沿路线「管道」内规则左右偏移（不是随机乱抖），保证每次生成的轨迹不一样但始终贴着原路线
+  function wanderRoute(src, ampMeters) {
+    if (!src || src.length < 2) return src || [];
+    var amp = ampMeters > 0 ? ampMeters : 0;
+    var mLat = MLS, mLng = mPerDegLng(src[0].lat);
+    var seed = Math.random() * Math.PI * 2;
+    var shiftDir = Math.random() * Math.PI * 2;
+    var shiftM = Math.random() * 1.2;               // 整条路线整体挪一点点
+    var dLatS = (shiftM * Math.cos(shiftDir)) / mLat;
+    var dLngS = (shiftM * Math.sin(shiftDir)) / mLng;
+    var cum = 0;
+    var out = [];
+    var n = src.length;
+    for (var i = 0; i < n; i++) {
+      if (i > 0) cum += haversine(src[i - 1], src[i]);
+      // 切向取前后点连线，法向垂直于切向：只沿法向左右偏，不会往外扎刺
+      var a = src[i > 0 ? i - 1 : 0];
+      var b = src[i < n - 1 ? i + 1 : n - 1];
+      var tx = (b.lng - a.lng) * mLng;
+      var ty = (b.lat - a.lat) * mLat;
+      var len = Math.sqrt(tx * tx + ty * ty) || 1;
+      var nx = -ty / len, ny = tx / len;
+      // 首末端渐弱，起点终点不跑偏
+      var fade = 1;
+      if (i < 2) fade = i / 2;
+      if (i > n - 3) fade = (n - 1 - i) / 2;
+      var off = amp * Math.sin(cum / 45 + seed) * fade;   // 约 45 米一个缓慢起伏
+      out.push({
+        lat: src[i].lat + (ny * off) / mLat + dLatS,
+        lng: src[i].lng + (nx * off) / mLng + dLngS
+      });
+    }
+    return out;
+  }
+
+  function draw(rebuildVtx) {
+    var shown = smoothPath(pts, 10);
+    shownPts = shown;
+    var c = "#3b82f6";
+    if (!pts.length) {
+      removeLines();
+    } else {
+      // 三层：白色宽底 + 主色实线 + 上层流动虚线（跟 qyrun 一样有层次，不是光秃秃一根线）
+      if (!haloLine) {
+        haloLine = L.polyline(shown, { color: "#ffffff", weight: 8, opacity: 0.95, interactive: false }).addTo(map);
+      } else {
+        haloLine.setLatLngs(shown);
+      }
+      if (!line) {
+        line = L.polyline(shown, { color: c, weight: 4, interactive: false, lineCap: "round", smoothFactor: 1.2 }).addTo(map);
+      } else {
+        line.setLatLngs(shown);
+        line.setStyle({ color: c });
+      }
+      if (!dashLine) {
+        dashLine = L.polyline(shown, {
+          color: c, weight: 3, opacity: 0.9, dashArray: "7,7",
+          interactive: false, className: "route-dash"
+        }).addTo(map);
+      } else {
+        dashLine.setLatLngs(shown);
+        dashLine.setStyle({ color: c });
+      }
+    }
+    updateStats();
+    persistRoute();
+    if (rebuildVtx !== false) { renderVtx(); renderDirection(); }
+  }
+
+  function removeLines() {
+    [haloLine, line, dashLine].forEach(function (l) { if (l) map.removeLayer(l); });
+    haloLine = null; line = null; dashLine = null;
+  }
+
+  var shownPts = [];   // 画到地图上的平滑线（箭头按它定位，保证箭头落在线上）
+
+  // ---- 顶点圆点：可拖动调位置，点一下删除 ----
+  // ---- 轨迹上的辅助显示：起点标记 + 方向箭头（只在关键位置放，不铺满圆点）----
+  var arrowGroup = null;
+  var shapeHandle = null;
+
+  function cumList(list) {
+    var cum = [0];
+    for (var i = 1; i < list.length; i++) cum.push(cum[i - 1] + haversine(list[i - 1], list[i]));
+    return cum;
+  }
+
+  function atFraction(list, frac) {
+    if (list.length < 2) return null;
+    var cum = cumList(list);
+    var total = cum[cum.length - 1];
+    if (!(total > 0)) return null;
+    var target = total * frac;
+    var i = 0;
+    while (i + 2 < list.length && cum[i + 1] < target) i++;
+    var seg = Math.max(1e-6, cum[i + 1] - cum[i]);
+    var t = (target - cum[i]) / seg;
+    return {
+      lat: list[i].lat + (list[i + 1].lat - list[i].lat) * t,
+      lng: list[i].lng + (list[i + 1].lng - list[i].lng) * t,
+      from: list[i],
+      to: list[i + 1]
+    };
+  }
+
+  function arrowDeg(from, to) {
+    var a = map.latLngToContainerPoint([from.lat, from.lng]);
+    var b = map.latLngToContainerPoint([to.lat, to.lng]);
+    return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+  }
+
+  function renderDirection() {
+    if (arrowGroup) { map.removeLayer(arrowGroup); arrowGroup = null; }
+    if (!pts || pts.length < 3) return;
+    var base = shownPts && shownPts.length > 2 ? shownPts : pts;
+    if (base.length < 3) return;
+    arrowGroup = L.layerGroup().addTo(map);
+    [0.25, 0.5, 0.75].forEach(function (f) {
+      var p = atFraction(base, f);
+      if (!p) return;
+      var deg = arrowDeg(p.from, p.to);
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({
+          className: "dir-arrow",
+          html: '<i style="transform:rotate(' + deg.toFixed(1) + 'deg)"><svg viewBox="0 0 16 16"><path d="M5.5 3.5 10 8l-4.5 4.5"></path></svg></i>',
+          iconSize: [18, 18],
+          iconAnchor: [9, 9]
+        }),
+        interactive: false,
+        keyboard: false,
+        zIndexOffset: 300
+      }).addTo(arrowGroup);
+    });
+  }
+
+  // 调点模式：给出中心拖动柄，支持整条路线（形状或手绘）整体平移
+  function renderShapeHandle() {
+    if (shapeHandle) { map.removeLayer(shapeHandle); shapeHandle = null; }
+    if (!pts || pts.length < 2) return;
+    if (!editMode) return;
+    var n = pts.length, center = { lat: 0, lng: 0 };
+    if (shapeMode && shapeCenter) {
+      center = { lat: shapeCenter.lat, lng: shapeCenter.lng };
+    } else {
+      pts.forEach(function (p) { center.lat += p.lat / n; center.lng += p.lng / n; });
+    }
+    var dragFrom = null;
+    shapeHandle = L.marker([center.lat, center.lng], {
+      icon: L.divIcon({
+        className: "shape-handle",
+        html: '<svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l-3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></svg>',
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+      }),
+      draggable: true,
+      keyboard: false,
+      zIndexOffset: 500
+    }).addTo(map);
+    shapeHandle.on("dragstart", function () {
+      draggingVtx = true;
+      dragFrom = { lat: center.lat, lng: center.lng };
+    });
+    shapeHandle.on("drag", function (ev) {
+      if (!dragFrom) return;
+      var ll = ev.target.getLatLng();
+      var dLat = ll.lat - dragFrom.lat, dLng = ll.lng - dragFrom.lng;
+      dragFrom = { lat: ll.lat, lng: ll.lng };
+      pts = pts.map(function (p) { return { lat: p.lat + dLat, lng: p.lng + dLng }; });
+      if (shapeMode && shapeCenter) {
+        shapeCenter = { lat: shapeCenter.lat + dLat, lng: shapeCenter.lng + dLng };
+      }
+      draw(false);
+    });
+    shapeHandle.on("dragend", function () {
+      draggingVtx = false;
+      dragFrom = null;
+      draw(true);
+    });
+  }
+
+  function renderVtx() {
+    vtx.forEach(function (m) { map.removeLayer(m); });
+    vtx = [];
+    if (!pts.length) {
+      if (shapeHandle) { map.removeLayer(shapeHandle); shapeHandle = null; }
+      return;
+    }
+    if (shapeMode) {
+      // 形状模式：中心拖动柄 + 起点 + 终点
+      var ed = editMode;
+      if (pts[0]) addVtx(0, ed, true);
+      var lastI = pts.length - 1;
+      if (lastI > 0 && pts[lastI]) {
+        addVtx(lastI, ed, false, haversine(pts[0], pts[lastI]) < 12);
+      }
+      renderShapeHandle();
+      return;
+    }
+    var n = pts.length;
+    var editable = editMode;
+    var idxs = [];
+    if (!editable) {
+      // 非调点模式只显示起终点，地图清爽不挡路
+      idxs.push(0);
+      if (n > 1) idxs.push(n - 1);
+    } else if (n <= VTX_MAX) {
+      for (var i = 0; i < n; i++) idxs.push(i);
+    } else {
+      var stepN = (n - 1) / (VTX_MAX - 1);
+      for (var k = 0; k < VTX_MAX; k++) idxs.push(Math.round(k * stepN));
+    }
+    idxs.forEach(function (i, k) {
+      var overlap = false;
+      if (n > 2 && k === idxs.length - 1 && i === n - 1) {
+        overlap = haversine(pts[0], pts[n - 1]) < 12;
+      }
+      addVtx(i, editable, k === 0, overlap);
+    });
+    renderShapeHandle();
+  }
+
+  function addVtx(i, editable, isStart, overlap) {
+    var isEnd = i === pts.length - 1;
+    var isMark = isStart || isEnd;
+    var sz = isMark ? 22 : 10;
+    var badge = 'width:22px;height:22px;border-radius:50%;background:#3b82f6;color:#fff;font-size:11px;font-weight:700;line-height:22px;text-align:center;box-shadow:0 0 0 2px rgba(255,255,255,.92),0 1px 4px rgba(0,0,0,.32);box-sizing:border-box';
+    var html = isMark
+      ? (overlap
+          // 起点终点同一个坐标：把「终」错开到右上，原位留一个小环，两个都看得见
+          ? '<div style="position:relative;width:22px;height:22px">' +
+            '<div style="position:absolute;left:6px;top:6px;width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid #2563eb;box-sizing:border-box"></div>' +
+            '<div style="position:absolute;left:15px;top:-15px;' + badge + '">终</div></div>'
+          : '<div style="' + badge + '">' + (isStart ? "起" : "终") + "</div>")
+      : '<div style="width:10px;height:10px;border-radius:50%;background:#fff;border:2px solid rgba(37,99,235,.85);box-sizing:border-box"></div>';
+    var mk = L.marker(pts[i], {
+      icon: L.divIcon({
+        className: "",
+        iconSize: [sz, sz],
+        iconAnchor: [sz / 2, sz / 2],
+        html: html
+      }),
+      draggable: editable,
+      interactive: editable,
+      keyboard: false,
+      zIndexOffset: 400
+    }).addTo(map);
+    if (editable) {
+      var movedHere = false;
+      mk.on("dragstart", function () { movedHere = true; draggingVtx = true; });
+      mk.on("drag", function (ev) {
+        var ll = ev.target.getLatLng();
+        pts[i] = { lat: ll.lat, lng: ll.lng };
+        draw(false);
+      });
+      mk.on("dragend", function () {
+        draggingVtx = false;
+        // 拖完重画一遍标记：起点拖开后终点不再重合，「终」要回到正常位置
+        setTimeout(function () { movedHere = false; draw(true); }, 80);
+      });
+      mk.on("click", function (ev) {
+        L.DomEvent.stopPropagation(ev);
+        if (movedHere) return;
+        deleteVtx(i);
+      });
+    }
+    vtx.push(mk);
+  }
+
+  function deleteVtx(i) {
+    shapeMode = false;
+    if (pts.length <= 1) pts = [];
+    else pts.splice(i, 1);
+    if (!pts.length) { removeLines(); }
+    draw();
+    msg("已删除 1 个点，剩 " + pts.length + " 点", "ok");
+  }
+
+  // ---- 点路线插入新点 ----
+  function distToSegM(p, a, b) {
+    var latMid = (a.lat + b.lat) / 2;
+    var mx = mPerDegLng(latMid), my = MLS;
+    var ax = (a.lng - p.lng) * mx, ay = (a.lat - p.lat) * my;
+    var bx = (b.lng - p.lng) * mx, by = (b.lat - p.lat) * my;
+    var vx = bx - ax, vy = by - ay;
+    var L2 = vx * vx + vy * vy;
+    var t = L2 ? -(ax * vx + ay * vy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var px = ax + vx * t, py = ay + vy * t;
+    return Math.sqrt(px * px + py * py);
+  }
+
+  function onLineClick(e) {
+    if (mode !== "pick" || !pts.length) return;
+    var ll = e.latlng;
+    var best = 0, bestD = Infinity;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      var d = distToSegM({ lat: ll.lat, lng: ll.lng }, pts[i], pts[i + 1]);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    pts.splice(best + 1, 0, { lat: ll.lat, lng: ll.lng });
+    draw();
+    msg("已在路线上插入 1 个点，共 " + pts.length + " 点", "ok");
+  }
+
+  // 当前缩放下 1 像素等于多少米
+  function metersPerPx() {
+    var c = map.getCenter();
+    var p = map.project(c, map.getZoom());
+    return map.distance(c, map.unproject(p.add([1, 0]), map.getZoom()));
+  }
+
+  // 点选模式下判断：这一下是「在线上插入」还是「末尾加点」
+  function insertOnRouteIfNear(ll) {
+    if (pts.length < 2) return false;
+    var tol = 5; // 只有真的压在线上（5 米内）才插点，偏一点就当新加点
+    var best = -1, bestD = Infinity;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      var d = distToSegM(ll, pts[i], pts[i + 1]);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0 || bestD > tol) return false;     // 离路线够远就是新加点
+    pts.splice(best + 1, 0, { lat: ll.lat, lng: ll.lng });
+    draw();
+    msg("已在路线上插入 1 个点，共 " + pts.length + " 点", "ok");
+    return true;
+  }
+
+  // 圈数：支持 0.5 圈（「加半圈」），按 0.5 取整，范围 0.5~200
+  function paceModeVal() {
+    var el = $("paceMode");
+    if (!el) return "step";
+    try { localStorage.setItem("ft_pace_mode", el.value === "smooth" ? "smooth" : "step"); } catch (e) {}
+    return el.value === "smooth" ? "smooth" : "step";
+  }
+  (function initPaceMode() {
+    try {
+      var el = $("paceMode");
+      var saved = localStorage.getItem("ft_pace_mode");
+      if (el && (saved === "smooth" || saved === "step")) el.value = saved;
+    } catch (e) {}
+  })();
+  function lapCountVal() {
+    var raw = parseFloat($("lapCount").value);
+    if (!Number.isFinite(raw) || raw <= 0) return 1;
+    return Math.min(200, Math.max(0.1, Math.round(raw * 10) / 10));
+  }
+  function lapText(v) {
+    var n = Math.round(Number(v) * 10) / 10;
+    return n % 1 === 0 ? String(n) : n.toFixed(1);
+  }
+
+  function popStat(id, val) {
+    var el = $(id);
+    if (!el) return;
+    var s = String(val);
+    if (el.textContent !== s) {
+      el.textContent = s;
+      el.classList.remove("m-kpi-pop");
+      void el.offsetWidth;
+      el.classList.add("m-kpi-pop");
+    }
+  }
+
+  function syncGuideChip() {
+    var chip = $("mGuideChip");
+    if (!chip) return;
+    var tuneOpen = $("shapeTuneBar") && $("shapeTuneBar").classList.contains("show");
+    chip.classList.toggle("hide", pts.length >= 2 || tuneOpen);
+  }
+
+  function updateStats() {
+    var m = routeMeters();
+    var laps = lapCountVal();
+    popStat("statPts", pts.length);
+    popStat("statLapKm", (m / 1000).toFixed(2));
+    popStat("statLap", lapText(laps));
+    popStat("statTotal", ((m * laps) / 1000).toFixed(2));
+    syncGuideChip();
+  }
+
+  function persistRoute() {
+    try {
+      // 连坐标体系一起存，换底图后恢复才不会整体偏
+      localStorage.setItem(ROUTE_KEY, JSON.stringify({
+        coord: basemapIsGcj() ? "gcj02" : "wgs84",
+        pts: pts.slice(-4000)
+      }));
+    } catch (e) {}
+  }
+
+  function loadRoute() {
+    try {
+      var raw = localStorage.getItem(ROUTE_KEY);
+      if (!raw) return;
+      var arr = JSON.parse(raw);
+      var list = null, srcGcj = null;
+      if (Array.isArray(arr)) {
+        list = arr;                     // 旧数据：没记坐标体系，按当前底图用
+      } else if (arr && Array.isArray(arr.pts)) {
+        list = arr.pts;
+        srcGcj = arr.coord ? arr.coord === "gcj02" : null;
+      }
+      if (!list || list.length < 2) return;
+      var tmp = list.map(function (p) { return { lat: p.lat, lng: p.lng }; });
+      if (srcGcj === true && !basemapIsGcj()) tmp = gcjPointsToWgs84(tmp);
+      if (srcGcj === false && basemapIsGcj()) tmp = wgs84PointsToGcj(tmp);
+      pts = tmp;
+      if (pts.length) { draw(); map.fitBounds(L.latLngBounds(pts).pad(0.2)); }
+    } catch (e) {}
+  }
+
+  function addPoint(latlng, force, noVtx) {
+    shapeMode = false;   // 手动加点就退出形状模式，恢复可拖圆点
+    var p = { lat: latlng.lat, lng: latlng.lng };
+    if (!force && pts.length) {
+      var last = pts[pts.length - 1];
+      if (haversine(last, p) < 3) return;
+    }
+    pts.push(p);
+    draw(!noVtx);
+  }
+
+  // ---- 四态模式：浏览 / 点选 / 手绘 / 调点 ----
+  function syncShapeTuneBar() {
+    var bar = $("shapeTuneBar");
+    if (bar) bar.classList.toggle("show", !!(shapeMode && editMode && pts.length >= 2));
+  }
+
+  function setMode(m) {
+    if (m !== "pan" && m !== "pick" && m !== "free" && m !== "edit") m = "pan";
+    mode = m;
+    editMode = m === "edit";
+    freeDrawing = false;
+
+    if ($("modePick")) $("modePick").classList.toggle("on", m === "pick");
+    if ($("modeFree")) $("modeFree").classList.toggle("on", m === "free");
+    if ($("railPan")) $("railPan").classList.toggle("on", m === "pan");
+    if ($("railPick")) $("railPick").classList.toggle("on", m === "pick");
+    if ($("railFree")) $("railFree").classList.toggle("on", m === "free");
+    if ($("railEdit")) $("railEdit").classList.toggle("on", m === "edit");
+
+    if (m === "free") map.dragging.disable(); else map.dragging.enable();
+    document.getElementById("map").style.cursor = m === "free" ? "crosshair" : "";
+    renderVtx();
+    syncShapeTuneBar();
+
+    if (m === "pan") {
+      msg("浏览模式：单指自由拖动地图、双指缩放，不会误触画线。");
+    } else if (m === "free") {
+      msg("手绘模式：单指按住屏幕顺手画线，松手成段；双指仍可缩放。");
+    } else if (m === "pick") {
+      msg("点选模式：点地图精准加点，点已有线上可插点；单指拖动平移地图。");
+    } else {
+      msg(pts.length ? "调点模式：拖动圆点调位、点圆点删除、拖中心十字柄整体平移路线。" : "调点模式：请先画路线或用「形状」生成跑道。");
+    }
+  }
+  $("modePick").onclick = function () { setMode("pick"); };
+  $("modeFree").onclick = function () { setMode("free"); };
+
+  function setEditMode(on) {
+    setMode(on ? "edit" : "pan");
+  }
+  $("editBtn").onclick = function () { setMode(mode === "edit" ? "pan" : "edit"); };
+
+  if ($("railPan")) $("railPan").onclick = function () { setMode("pan"); };
+  if ($("railPick")) $("railPick").onclick = function () { setMode("pick"); };
+  if ($("railFree")) $("railFree").onclick = function () { setMode("free"); };
+  if ($("railEdit")) $("railEdit").onclick = function () { setMode(mode === "edit" ? "pan" : "edit"); };
+  if ($("railUndo")) $("railUndo").onclick = function () { $("undoBtn").click(); };
+  if ($("railShape")) $("railShape").onclick = function () { $("shapeBtn").click(); };
+  if ($("railClose")) $("railClose").onclick = function () { $("closeBtn").click(); };
+  if ($("railMore")) $("railMore").onclick = function () { setToolPop(!($("toolPop") && $("toolPop").classList.contains("show"))); };
+  if ($("quickBaseBtn")) $("quickBaseBtn").onclick = function () { openSheet("baseSheet"); };
+  if ($("quickLapBtn")) $("quickLapBtn").onclick = function () { addLaps(1); };
+
+  // ---- 单击加点（点选模式）：靠线太近就插入点，否则末尾加点 ----
+  map.on("click", function (e) {
+    if (mode !== "pick" || draggingVtx) return;
+    // 点已有顶点上就别重复加点，避免在原地叠点把里程算多
+    for (var i = 0; i < pts.length; i++) {
+      if (haversine(pts[i], e.latlng) < 2.5) return;
+    }
+    if (insertOnRouteIfNear(e.latlng)) return;
+    addPoint(e.latlng);
+  });
+
+  // 兜底：拖完圆点/形状柄后如果 dragend 没触发，别把 draggingVtx 卡死（否则之后点地图都没反应）
+  window.addEventListener("pointerup", function () {
+    setTimeout(function () { draggingVtx = false; }, 260);
+  });
+  window.addEventListener("mouseup", function () {
+    setTimeout(function () { draggingVtx = false; }, 260);
+  });
+
+  // ---- 手绘：直接用 pointer 事件（鼠标和手指同一套），不再跟 Leaflet 拖拽抢事件 ----
+  var mapEl = document.getElementById("map");
+
+  function evLatLng(ev) {
+    try { return map.mouseEventToLatLng(ev); } catch (e) { return null; }
+  }
+
+  function isMarkerTarget(ev) {
+    var t = ev.target;
+    return !!(t && t.className && String(t.className).indexOf("leaflet-marker") >= 0);
+  }
+
+  function startFree(ev) {
+    if (mode !== "free") return;
+    if (ev.isPrimary === false) { endFree(); return; }
+    if (freeDrawing) return;
+    if (ev.button != null && ev.button !== 0) return;
+    if (isMarkerTarget(ev)) return;
+    var ll = evLatLng(ev);
+    if (!ll) return;
+    if (ev.cancelable) ev.preventDefault();
+    freeDrawing = true;
+    lastClearedPts = null;
+    strokeMarks.push(pts.length);   // 记下这一笔的起点，撤回时整笔删掉
+    try { mapEl.setPointerCapture(ev.pointerId); } catch (e) {}
+    addPoint(ll, true, true);
+  }
+
+  function moveFree(ev) {
+    if (!freeDrawing || mode !== "free") return;
+    if (ev.isPrimary === false) { endFree(); return; }
+    if (ev.cancelable) ev.preventDefault();
+    var ll = evLatLng(ev);
+    if (!ll) return;
+    var last = pts[pts.length - 1];
+    if (last && haversine(last, ll) < 2) return;   // 2 米内不重复记点
+    pts.push({ lat: ll.lat, lng: ll.lng });
+    draw(false);
+  }
+
+  function endFree() {
+    if (!freeDrawing) return;
+    freeDrawing = false;
+    draw();
+    if (pts.length) msg("手绘结束，共 " + pts.length + " 点，单圈 " + (routeMeters() / 1000).toFixed(2) + " km", "ok");
+  }
+
+  mapEl.addEventListener("pointerdown", startFree, { passive: false });
+  mapEl.addEventListener("pointermove", moveFree, { passive: false });
+  window.addEventListener("pointerup", endFree);
+  window.addEventListener("pointercancel", endFree);
+  mapEl.addEventListener("touchmove", function (ev) {
+    if (freeDrawing && ev.cancelable) ev.preventDefault();
+  }, { passive: false });
+
+  // ---- 反向 ----
+  $("reverseBtn").onclick = function () {
+    if (pts.length < 2) return msg("先画两个点以上", "bad");
+    pts.reverse();
+    draw();
+    msg("路线已反向（起点和终点互换）", "ok");
+  };
+
+  // ---------- 形状几何 ----------
+  function mPerDegLng(lat) {
+    return MLS * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  }
+  function localPoint(center, xM, yM, angleDeg) {
+    var a = ((angleDeg || 0) * Math.PI) / 180;
+    var rx = xM * Math.cos(a) - yM * Math.sin(a);
+    var ry = xM * Math.sin(a) + yM * Math.cos(a);
+    return { lat: center.lat + ry / MLS, lng: center.lng + rx / mPerDegLng(center.lat) };
+  }
+  function pushLine(list, x1, y1, x2, y2, stepM, c, ang) {
+    var len = Math.hypot(x2 - x1, y2 - y1);
+    var n = Math.max(1, Math.round(len / stepM));
+    for (var i = 1; i <= n; i++) {
+      var t = i / n;
+      list.push(localPoint(c, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, ang));
+    }
+  }
+  function pushArc(list, cx, cy, r, from, to, stepM, c, ang) {
+    var n = Math.max(2, Math.round((Math.abs(to - from) * r) / stepM));
+    var sign = to >= from ? 1 : -1;
+    for (var i = 1; i <= n; i++) {
+      var t = from + (Math.abs(to - from) * sign * i) / n;
+      list.push(localPoint(c, cx + r * Math.cos(t), cy + r * Math.sin(t), ang));
+    }
+  }
+  function buildTrack(c, straight, radius, stepM, ang) {
+    var half = Math.max(0, straight) / 2;
+    var out = [localPoint(c, half, -radius, ang)];
+    pushLine(out, half, -radius, -half, -radius, stepM, c, ang);
+    pushArc(out, -half, 0, radius, (3 * Math.PI) / 2, Math.PI / 2, stepM, c, ang);
+    pushLine(out, -half, radius, half, radius, stepM, c, ang);
+    pushArc(out, half, 0, radius, Math.PI / 2, -Math.PI / 2, stepM, c, ang);
+    return out;
+  }
+  function buildCircle(c, r, stepM, ang) {
+    var n = Math.max(16, Math.round((2 * Math.PI * r) / stepM));
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var t = (i / n) * Math.PI * 2;
+      out.push(localPoint(c, r * Math.cos(t), r * Math.sin(t), ang));
+    }
+    out.push({ lat: out[0].lat, lng: out[0].lng });
+    return out;
+  }
+  function buildEllipse(c, a, b, stepM, ang) {
+    var approx = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
+    var n = Math.max(16, Math.round(approx / stepM));
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var t = (i / n) * Math.PI * 2;
+      out.push(localPoint(c, a * Math.cos(t), b * Math.sin(t), ang));
+    }
+    out.push({ lat: out[0].lat, lng: out[0].lng });
+    return out;
+  }
+
+  var shapeType = "track";
+
+  function shapeParams() {
+    var num = function (id, def) {
+      var v = parseFloat($(id).value);
+      return Number.isFinite(v) && v > 0 ? v : def;
+    };
+    return {
+      straight: num("straight", 84.4),
+      radius: num("radius", 36.5),
+      circleR: num("circleR", 60),
+      ellA: num("ellA", 80),
+      ellB: num("ellB", 50),
+      angle: parseFloat($("angle").value) || 0,
+      step: Math.max(8, num("step", 25))
+    };
+  }
+
+  function updateShapeInfo() {
+    var p = shapeParams();
+    var peri;
+    if (shapeType === "circle") peri = 2 * Math.PI * p.circleR;
+    else if (shapeType === "ellipse") {
+      peri = Math.PI * (3 * (p.ellA + p.ellB) -
+        Math.sqrt((3 * p.ellA + p.ellB) * (p.ellA + 3 * p.ellB)));
+    } else peri = 2 * p.straight + 2 * Math.PI * p.radius;
+    $("shapeInfo").textContent =
+      "单圈约 " + Math.round(peri) + " 米，1 公里约 " + (Math.round((1000 / peri) * 10) / 10) + " 圈";
+  }
+
+  function rebuildShapeAt(center, keepView) {
+    var p = shapeParams();
+    var out;
+    if (shapeType === "circle") out = buildCircle(center, p.circleR, p.step, p.angle);
+    else if (shapeType === "ellipse") out = buildEllipse(center, p.ellA, p.ellB, p.step, p.angle);
+    else out = buildTrack(center, p.straight, p.radius, p.step, p.angle);
+    pts = out;
+    shapeMode = true;
+    shapeCenter = { lat: center.lat, lng: center.lng };
+    lastClearedPts = null;
+    draw();
+    if (!keepView) map.fitBounds(L.latLngBounds(pts).pad(0.25));
+  }
+
+  function applyShape() {
+    var c = { lat: map.getCenter().lat, lng: map.getCenter().lng };
+    rebuildShapeAt(c, false);
+    closeSheet("shapeSheet");
+    setMode("edit");
+    msg("已生成形状（单圈 " + (routeMeters() / 1000).toFixed(2) + " km）：直接拖中心柄对齐操场，点下方旋转按钮微调角度！", "ok");
+  }
+
+  document.querySelectorAll("#shapeTuneBar [data-rot]").forEach(function (btn) {
+    btn.onclick = function () {
+      if (!shapeMode || !shapeCenter) return;
+      var delta = parseFloat(btn.getAttribute("data-rot")) || 0;
+      var cur = parseFloat($("angle").value) || 0;
+      var next = ((Math.round(cur + delta) % 360) + 360) % 360;
+      $("angle").value = String(next);
+      rebuildShapeAt(shapeCenter, true);
+      msg("已旋转至 " + next + "°，可继续微调或点「完成」", "ok");
+    };
+  });
+  if ($("shapeTuneDone")) {
+    $("shapeTuneDone").onclick = function () {
+      setMode("pan");
+      msg("形状已固定，可直接点下方「保存 FIT / 直传 Keep / 直传咕咚」", "ok");
+    };
+  }
+
+  // ---------- 撤回 / 闭合 / 清空 ----------
+  $("undoBtn").onclick = function () {
+    if (!pts.length && lastClearedPts && lastClearedPts.length) {
+      pts = lastClearedPts;
+      lastClearedPts = null;
+      draw();
+      return msg("已恢复刚刚清空的路线（共 " + pts.length + " 点）", "ok");
+    }
+    if (!pts.length) return msg("还没有路线可以撤回", "bad");
+    if (shapeMode) {
+      shapeMode = false;
+      shapeCenter = null;
+      pts = [];
+      shownPts = [];
+      strokeMarks = [];
+      draw();
+      syncShapeTuneBar();
+      return msg("已撤回形状路线", "ok");
+    }
+    if (strokeMarks.length) {
+      pts.length = strokeMarks.pop();
+      strokeMarks = strokeMarks.filter(function (m) { return m < pts.length; });
+      msg("已撤回一笔，剩 " + pts.length + " 点", "ok");
+    } else {
+      pts.pop();
+      msg("已撤回一个点，剩 " + pts.length + " 点", "ok");
+    }
+    draw();
+  };
+  $("clearBtn").onclick = function () {
+    if (!pts.length) return msg("当前没有路线");
+    if (pts.length >= 2 && !confirm("确定清空当前已画路线？（清空后可点「撤回」恢复）")) {
+      return;
+    }
+    lastClearedPts = pts.slice();
+    shapeMode = false;
+    shapeCenter = null;
+    pts = [];
+    shownPts = [];
+    draggingVtx = false;
+    freeDrawing = false;
+    strokeMarks = [];
+    removeLines();
+    if (shapeHandle) { map.removeLayer(shapeHandle); shapeHandle = null; }
+    renderVtx();
+    renderDirection();
+    updateStats();
+    persistRoute();
+    syncShapeTuneBar();
+    msg("已清空路线（误触可点右侧「↩ 撤回」立即恢复）");
+  };
+  $("closeBtn").onclick = function () {
+    if (pts.length < 2) return msg("先画两个点以上", "bad");
+    var gap = haversine(pts[0], pts[pts.length - 1]);
+    if (gap < 2) return msg("已经是闭合路线");
+    shapeMode = false;
+    pts.push({ lat: pts[0].lat, lng: pts[0].lng });
+    draw();
+    msg("已闭合，补了 " + Math.round(gap) + " 米，单圈 " + (routeMeters() / 1000).toFixed(2) + " km", "ok");
+  };
+
+  // ---------- 加一圈 / 加半圈 ----------
+  function addLaps(delta) {
+    var laps = Math.min(200, Math.max(0.1, Math.round((lapCountVal() + delta) * 10) / 10));
+    $("lapCount").value = lapText(laps);
+    updateStats();
+    msg("当前 " + lapText(laps) + " 圈，总距离约 " + ((routeMeters() * laps) / 1000).toFixed(2) + " km", "ok");
+  }
+  if ($("lapAddBtn")) $("lapAddBtn").onclick = function () { addLaps(1); };
+  if ($("lapHalfBtn")) $("lapHalfBtn").onclick = function () { addLaps(0.5); };
+
+  // ---------- 生成 ----------
+  function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+  function localNowValue() {
+    var d = new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) +
+      "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+  $("startTime").value = localNowValue();
+
+  function msg(text, kind) {
+    var el = $("msg");
+    el.textContent = text;
+    el.className = "msg" + (kind ? " " + kind : "");
+  }
+
+  function shiftPts(list, meters, angleRad) {
+    if (!meters) return list;
+    var dLat = (meters * Math.sin(angleRad)) / MLS;
+    var dLng = (meters * Math.cos(angleRad)) / mPerDegLng(list[0].lat);
+    return list.map(function (p) { return { lat: p.lat + dLat, lng: p.lng + dLng }; });
+  }
+
+  // ---------- 收藏路线 ----------
+  function loadSavedList() {
+    try {
+      var arr = JSON.parse(localStorage.getItem(SAVED_KEY) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function writeSavedList(arr) {
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(arr.slice(0, 40))); } catch (e) {}
+  }
+  function saveCurrentRoute() {
+    if (!pts || pts.length < 2) return msg("先画路线再收藏", "bad");
+    var d = new Date();
+    var name = (d.getMonth() + 1) + "月" + d.getDate() + "日 " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + " · " + pts.length + " 点";
+    var list = loadSavedList();
+    list.unshift({
+      id: "r" + Date.now(),
+      name: name,
+      coord: basemapIsGcj() ? "gcj02" : "wgs84",
+      pts: pts.map(function (p) { return { lat: p.lat, lng: p.lng }; })
+    });
+    writeSavedList(list);
+    renderSavedList();
+    msg("已收藏：" + name, "ok");
+  }
+  function applySavedRoute(item) {
+    if (!item || !item.pts || item.pts.length < 2) return;
+    var curCoord = basemapIsGcj() ? "gcj02" : "wgs84";
+    var srcCoord = item.coord || "gcj02";
+    var out = srcCoord === curCoord
+      ? item.pts
+      : (srcCoord === "gcj02" ? gcjPointsToWgs84(item.pts) : wgs84PointsToGcj(item.pts));
+    pts = out.map(function (p) { return { lat: p.lat, lng: p.lng }; });
+    draw(true);
+    updateStats();
+    msg("已载入收藏路线（" + pts.length + " 点）", "ok");
+  }
+  function renderSavedList() {
+    var box = $("savedList");
+    if (!box) return;
+    var list = loadSavedList();
+    box.innerHTML = "";
+    if (!list.length) {
+      box.innerHTML = '<div class="hint">还没有收藏，画好路线后点「收藏当前路线」。</div>';
+      return;
+    }
+    list.forEach(function (item) {
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid rgba(0,0,0,.08)";
+      var span = document.createElement("span");
+      span.style.cssText = "flex:1;font-size:13px;line-height:1.4";
+      span.textContent = item.name;
+      var use = document.createElement("button");
+      use.type = "button"; use.className = "inline-btn"; use.textContent = "用";
+      use.onclick = function () { applySavedRoute(item); closeSheet("savedSheet"); };
+      var del = document.createElement("button");
+      del.type = "button"; del.className = "inline-btn"; del.textContent = "删";
+      del.onclick = function () {
+        writeSavedList(loadSavedList().filter(function (x) { return x.id !== item.id; }));
+        renderSavedList();
+      };
+      row.appendChild(span); row.appendChild(use); row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+
+  // ---------- 沿已画路线整体滑动（不离开路线、形状不变）----------
+  function arcTableOf(list) {
+    var acc = [0], total = 0;
+    for (var i = 1; i < list.length; i++) {
+      total += haversine(list[i - 1], list[i]);
+      acc.push(total);
+    }
+    return { acc: acc, total: total };
+  }
+  function pointAtArc(list, tb, m) {
+    if (!list || list.length < 2 || tb.total <= 0) {
+      return list && list.length ? { lat: list[0].lat, lng: list[0].lng } : { lat: 0, lng: 0 };
+    }
+    var mm = ((m % tb.total) + tb.total) % tb.total;
+    var j = 1;
+    while (j < tb.acc.length - 1 && tb.acc[j] < mm) j++;
+    var seg = tb.acc[j] - tb.acc[j - 1] || 1;
+    var t = (mm - tb.acc[j - 1]) / seg;
+    var a = list[j - 1], b = list[j];
+    return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
+  }
+  function shiftAlongRoute(list, meters) {
+    if (!meters) return list;
+    var tb = arcTableOf(list);
+    var n = list.length;
+    var out = [];
+    for (var k = 0; k < n; k++) out.push(pointAtArc(list, tb, (k / n) * tb.total + meters));
+    return out;
+  }
+
+  // ---------- 多份的时间排布 ----------
+  function buildStartTime(base, index, gapDays) {
+    var d = new Date(base.getTime());
+    if (index > 0 && gapDays > 0) d.setDate(d.getDate() + gapDays * index);
+    if (index > 0) {
+      d.setHours(6 + Math.floor(Math.random() * 4));
+      d.setMinutes(Math.floor(Math.random() * 60));
+    }
+    // 秒/毫秒随机：同一分钟连发也不会撞同一时间戳（Keep 会判重拒收）
+    d.setSeconds(Math.floor(Math.random() * 60), Math.floor(Math.random() * 1000));
+    return d;
+  }
+
+  // ---------- TCX / GPX ----------
+  function xmlEscapeText(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function buildTcx(pdata, startDate) {
+    var L = [];
+    L.push('<?xml version="1.0" encoding="UTF-8"?>');
+    L.push('<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2 http://www.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd">');
+    L.push('  <Activities><Activity Sport="Running"><Id>' + startDate.toISOString() + '</Id>');
+    L.push('    <Lap StartTime="' + startDate.toISOString() + '">');
+    L.push('      <TotalTimeSeconds>' + Math.round(pdata.totalDurationSec || 0) + '</TotalTimeSeconds>');
+    L.push('      <DistanceMeters>' + Number(pdata.totalDistanceMeters || 0).toFixed(1) + '</DistanceMeters>');
+    L.push('      <Calories>' + Math.round(pdata.calories || 0) + '</Calories>');
+    L.push('      <Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod>');
+    L.push('      <Track>');
+    (pdata.samples || []).forEach(function (s) {
+      var t = new Date(startDate.getTime() + s.timeSec * 1000);
+      L.push('        <Trackpoint><Time>' + t.toISOString() + '</Time>');
+      L.push('          <Position><LatitudeDegrees>' + Number(s.lat).toFixed(7) + '</LatitudeDegrees><LongitudeDegrees>' + Number(s.lng).toFixed(7) + '</LongitudeDegrees></Position>');
+      L.push('          <DistanceMeters>' + Number(s.distance || 0).toFixed(1) + '</DistanceMeters>');
+      if (s.heartRate) L.push('          <HeartRateBpm><Value>' + Math.round(s.heartRate) + '</Value></HeartRateBpm>');
+      L.push('        </Trackpoint>');
+    });
+    L.push('      </Track>');
+    L.push('    </Lap>');
+    L.push('  </Activity></Activities>');
+    L.push('</TrainingCenterDatabase>');
+    return L.join("\n");
+  }
+  function buildGpx(pdata, startDate) {
+    var L = [];
+    L.push('<?xml version="1.0" encoding="UTF-8"?>');
+    L.push('<gpx version="1.1" creator="FitTool" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">');
+    L.push('  <metadata><time>' + startDate.toISOString() + '</time></metadata>');
+    L.push('  <trk><name>Run</name><trkseg>');
+    (pdata.samples || []).forEach(function (s) {
+      var t = new Date(startDate.getTime() + s.timeSec * 1000);
+      L.push('    <trkpt lat="' + Number(s.lat).toFixed(7) + '" lon="' + Number(s.lng).toFixed(7) + '">');
+      L.push('      <time>' + t.toISOString() + '</time>');
+      if (s.heartRate) L.push('      <extensions><hr>' + Math.round(s.heartRate) + '</hr></extensions>');
+      L.push('    </trkpt>');
+    });
+    L.push('  </trkseg></trk>');
+    L.push('</gpx>');
+    return L.join("\n");
+  }
+  function downloadTextFile(name, text, mime) {
+    var blob = new Blob([text], { type: mime || "application/xml" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+  function sleepMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // ---------- 预览曲线（SVG 手绘，不依赖 chart 库）----------
+  function sparkSvg(series, color, fmt) {
+    var w = 300, h = 90, pad = 4;
+    if (!series.length) return "";
+    var min = Math.min.apply(null, series), max = Math.max.apply(null, series);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 1; }
+    if (max - min < 0.0001) { max = min + 1; }
+    var d = series.map(function (v, i) {
+      var x = pad + (i / Math.max(1, series.length - 1)) * (w - pad * 2);
+      var y = h - pad - ((v - min) / (max - min)) * (h - pad * 2);
+      return (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" ");
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" style="width:100%;height:90px">' +
+      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.6"/></svg>' +
+      '<div style="display:flex;justify-content:space-between;font-size:11px;opacity:.75;margin-top:2px">' +
+      '<span>' + fmt(min) + '</span><span>' + fmt(max) + '</span></div>';
+  }
+  // ---------- 数据自定义（和电脑版同一套参数与清洗规则）----------
+  function readNum(id) {
+    var el = $(id);
+    if (!el) return undefined;
+    var v = parseFloat(el.value);
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  }
+  var OPT_SW_KEY = "ft_mobile_opt_switches_v1";
+  var OPT_SW_IDS = ["optHr", "optAscent", "optPower", "optDynamics", "optRandomStart"];
+  (function initMobileSwitches() {
+    try {
+      var sh = localStorage.getItem("ft_mobile_height_cm");
+      if (sh && $("heightCm")) $("heightCm").value = sh;
+      var raw = localStorage.getItem(OPT_SW_KEY);
+      if (raw) {
+        var obj = JSON.parse(raw);
+        OPT_SW_IDS.forEach(function (id) {
+          if ($(id) && obj && typeof obj[id] === "boolean") $(id).checked = obj[id];
+        });
+      }
+    } catch (e) {}
+    if ($("heightCm")) {
+      $("heightCm").addEventListener("change", function () {
+        try { localStorage.setItem("ft_mobile_height_cm", String($("heightCm").value || "").trim()); } catch (e) {}
+      });
+    }
+    OPT_SW_IDS.forEach(function (id) {
+      if (!$(id)) return;
+      $(id).addEventListener("change", function () {
+        var o = {};
+        OPT_SW_IDS.forEach(function (k) { if ($(k)) o[k] = !!$(k).checked; });
+        try { localStorage.setItem(OPT_SW_KEY, JSON.stringify(o)); } catch (e) {}
+      });
+    });
+  })();
+  function optOn(id) {
+    var el = $(id);
+    return el ? !!el.checked : true;
+  }
+  function dataTargets() {
+    var t = {};
+    var map = [
+      ["tgtDistance", "targetDistanceKm"],
+      ["tgtDistanceJit", "targetDistanceKmJitter"],
+      ["tgtAvgHr", "targetAvgHr"],
+      ["tgtAvgHrJit", "targetAvgHrJitter"],
+      ["tgtCadence", "targetCadence"],
+      ["tgtCadenceJit", "targetCadenceJitter"],
+      ["tgtAscent", "ascentMeters"],
+      ["tgtAscentJit", "ascentMetersJitter"],
+      ["tgtPower", "avgPowerW"],
+      ["tgtPowerJit", "avgPowerWJitter"],
+      ["tgtCalories", "targetCalories"],
+      ["tgtCaloriesJit", "targetCaloriesJitter"]
+    ];
+    for (var i = 0; i < map.length; i++) {
+      var v = readNum(map[i][0]);
+      if (v !== undefined) t[map[i][1]] = v;
+    }
+    var h = readNum("heightCm");
+    if (h !== undefined && h >= 120 && h <= 220) t.heightCm = h;
+    t.includeHr = optOn("optHr");
+    t.includeAscent = optOn("optAscent");
+    t.includePower = optOn("optPower");
+    t.includeDynamics = optOn("optDynamics");
+    t.randomStart = optOn("optRandomStart");
+    return t;
+  }
+  function sanitizeDataInputs() {
+    var kmRaw = parseFloat(($("tgtDistance") || {}).value);
+    var km = Number.isFinite(kmRaw) && kmRaw > 0 ? kmRaw : null;
+    var weight = parseFloat(($("weight") || {}).value) || 65;
+    var cleared = [];
+    function guard(id, label, test) {
+      var el = $(id);
+      if (!el) return;
+      var raw = String(el.value || "").trim();
+      if (!raw) return;
+      var v = parseFloat(raw);
+      if (!Number.isFinite(v) || v <= 0 || !test(v)) { el.value = ""; cleared.push(label); }
+    }
+    guard("tgtAvgHr", "心率", function (v) { return v >= 60 && v <= 220; });
+    guard("tgtCadence", "步频", function (v) { return v >= 80 && v <= 260; });
+    guard("tgtAscent", "爬升", function (v) { return v <= Math.min(4000, Math.max(60, (km || 0) * 60 || 4000)); });
+    guard("tgtPower", "功率", function (v) { return v >= 30 && v <= 500; });
+    guard("tgtCalories", "消耗", function (v) { return km ? v <= km * weight * 2 + 80 : v <= 6000; });
+    return cleared;
+  }
+  function fillDataInputs(data) {
+    if (!data) return;
+    function setVal(id, v) {
+      var el = $(id);
+      if (el && v !== null && v !== undefined && Number.isFinite(Number(v))) el.value = v;
+    }
+    setVal("tgtDistance", (Number(data.totalDistanceMeters || 0) / 1000).toFixed(2));
+    setVal("tgtAvgHr", Math.round(Number(data.avgHeartRate) || 0));
+    setVal("tgtCadence", Math.round(Number(data.avgCadence) || 0));
+    setVal("tgtAscent", Math.round(Number(data.totalAscent) || 0));
+    setVal("tgtPower", Math.round(Number(data.avgPower) || 0));
+    setVal("tgtCalories", Math.round(Number(data.calories) || 0));
+  }
+  async function previewNumbers() {
+    if (pts.length < 2) return msg("至少画两个点", "bad");
+    var pm = parseInt($("paceMin").value, 10) || 7;
+    var ps = parseInt($("paceSec").value, 10) || 0;
+    var hrRest = parseInt($("hrRest").value, 10) || 60;
+    var hrMax = parseInt($("hrMax").value, 10) || 180;
+    var weightKg = parseFloat($("weight").value) || 65;
+    var drift = parseFloat($("drift").value);
+    var lapCount = lapCountVal();
+    var paceJit = Math.max(0, parseFloat($("paceJit").value) || 0);
+    var startVal = $("startTime").value || localNowValue();
+    var start = new Date(startVal);
+    if (Number.isNaN(start.getTime())) return msg("开始时间无效", "bad");
+    var hint = $("dataHint");
+    if (hint) hint.textContent = "正在计算本次实际值…";
+    try {
+      var body = {
+        startTime: start.toISOString(),
+        points: pointsToWgs84(pts),
+        paceSecondsPerKm: pm * 60 + ps,
+        paceJitterSec: paceJit,
+        paceMode: paceModeVal(),
+        driftMeters: Number.isFinite(drift) ? drift : 1.5,
+        hrRest: hrRest,
+        hrMax: hrMax,
+        lapCount: lapCount,
+        weightKg: weightKg
+      };
+      var t = dataTargets();
+      for (var k in t) body[k] = t[k];
+      var res = await fetch("/api/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) {
+        var e1 = await res.json().catch(function () { return {}; });
+        if (hint) hint.textContent = e1.error || "预览数值失败";
+        return msg(e1.error || "预览数值失败", "bad");
+      }
+      var data = await res.json();
+      fillDataInputs(data);
+      var cleared = sanitizeDataInputs();
+      if (hint) {
+        hint.textContent = "本次实际值已填进上面各栏（" + (Number(data.totalDistanceMeters || 0) / 1000).toFixed(2) +
+          " km · 心率 " + Math.round(Number(data.avgHeartRate) || 0) +
+          " · 步频 " + Math.round(Number(data.avgCadence) || 0) +
+          " · 爬升 " + Math.round(Number(data.totalAscent) || 0) +
+          " · 功率 " + Math.round(Number(data.avgPower) || 0) +
+          " · 消耗 " + Math.round(Number(data.calories) || 0) + "）" +
+          (cleared.length ? "；已自动清空不合理项：" + cleared.join("、") : "") +
+          "。改完再点「预览曲线」核对。";
+      }
+      msg("已填入本次数值" + (cleared.length ? "，清空了不合理的 " + cleared.join("、") : ""), "ok");
+    } catch (e) {
+      if (hint) hint.textContent = "预览数值失败";
+      msg("预览数值失败：" + (e && e.message ? e.message : e), "bad");
+    }
+  }
+
+  async function previewCurve() {
+    if (pts.length < 2) return msg("至少画两个点", "bad");
+    var pm = parseInt($("paceMin").value, 10) || 7;
+    var ps = parseInt($("paceSec").value, 10) || 0;
+    var hrRest = parseInt($("hrRest").value, 10) || 60;
+    var hrMax = parseInt($("hrMax").value, 10) || 180;
+    var weightKg = parseFloat($("weight").value) || 65;
+    var drift = parseFloat($("drift").value);
+    var lapCount = lapCountVal();
+    var paceJit = Math.max(0, parseFloat($("paceJit").value) || 0);
+    var startVal = $("startTime").value;
+    if (!startVal) startVal = localNowValue();
+    var start = new Date(startVal);
+    if (Number.isNaN(start.getTime())) return msg("开始时间无效", "bad");
+
+    var box = $("previewBox");
+    box.style.display = "block";
+    box.innerHTML = '<div style="font-size:12px;opacity:.75">正在计算预览…</div>';
+
+    try {
+      var res = await fetch("/api/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify((function () {
+          var b = {
+            startTime: start.toISOString(),
+            points: pointsToWgs84(pts),
+            paceSecondsPerKm: pm * 60 + ps,
+            paceJitterSec: paceJit,
+            paceMode: paceModeVal(),
+            driftMeters: Number.isFinite(drift) ? drift : 1.5,
+            hrRest: hrRest,
+            hrMax: hrMax,
+            lapCount: lapCount,
+            weightKg: weightKg
+          };
+          var t = dataTargets();
+          for (var k in t) b[k] = t[k];
+          return b;
+        })())
+      });
+      if (!res.ok) {
+        var e1 = await res.json().catch(function () { return {}; });
+        box.innerHTML = "";
+        box.style.display = "none";
+        return msg(e1.error || "预览失败", "bad");
+      }
+      var data = await res.json();
+      var all = data.samples || [];
+      var step = Math.max(1, Math.floor(all.length / 120));
+      var sm = all.filter(function (_, i) { return i % step === 0; });
+      var paces = sm.map(function (s) { return s.speed > 0.1 ? 1000 / s.speed : 600; });
+      var hrs = sm.map(function (s) { return s.heartRate || 0; });
+      var km = (data.totalDistanceMeters / 1000).toFixed(2);
+      var durMin = Math.round((data.totalDurationSec || 0) / 60);
+      box.innerHTML =
+        '<div style="font-size:13px;margin-bottom:6px">本次预估：<b>' + km + ' km</b> · ' + (data.lapsUsed || lapCount) + ' 圈 · ' +
+        durMin + ' 分钟 · 平均心率 ' + Math.round(data.avgHeartRate || 0) + ' · 步频 ' + Math.round(data.avgCadence || 0) + '</div>' +
+        '<div style="font-size:12px;opacity:.8;margin:6px 0 2px">配速（秒/公里，越低越快）</div>' +
+        sparkSvg(paces, "#4c9ffe", function (v) { return Math.round(v) + "s"; }) +
+        '<div style="font-size:12px;opacity:.8;margin:6px 0 2px">心率（bpm）</div>' +
+        sparkSvg(hrs, "#ff6b6b", function (v) { return Math.round(v); });
+      msg("预览完成，可点「生成并下载」", "ok");
+    } catch (e) {
+      box.innerHTML = "";
+      box.style.display = "none";
+      msg("预览请求失败：" + (e && e.message ? e.message : e), "bad");
+    }
+  }
+
+
+  async function generate() {
+    if (pts.length < 2) return msg("至少画两个点", "bad");
+
+    var lapCount = lapCountVal();
+    var count = Math.max(1, Math.min(10, parseInt($("count").value, 10) || 1));
+    var offsetM = Math.max(0, parseFloat($("offset").value) || 0);
+    var paceJit = Math.max(0, parseFloat($("paceJit").value) || 0);
+    var pm = parseInt($("paceMin").value, 10) || 7;
+    var ps = parseInt($("paceSec").value, 10) || 0;
+    var hrRest = parseInt($("hrRest").value, 10) || 60;
+    var hrMax = parseInt($("hrMax").value, 10) || 180;
+    var weightKg = parseFloat($("weight").value) || 65;
+    var drift = parseFloat($("drift").value);
+    var fmt = ($("exportFmt") && $("exportFmt").value) || "fit";
+    var gapDays = Math.max(0, Math.min(30, parseInt(($("batchDayGap") || {}).value, 10) || 0));
+    var startVal = $("startTime").value;
+    var batchDate = ($("batchStartDate") || {}).value || "";
+    if (!startVal && !batchDate) return msg("先填开始时间或起始日期", "bad");
+    var startDate;
+    if (batchDate) {
+      var hhmm = startVal && startVal.length >= 16 ? startVal.slice(11, 16) : "07:00";
+      startDate = new Date(batchDate + "T" + hhmm + ":00");
+      if (Number.isNaN(startDate.getTime())) startDate = new Date(batchDate + "T07:00:00");
+    } else {
+      startDate = new Date(startVal);
+    }
+    if (Number.isNaN(startDate.getTime())) return msg("开始时间无效", "bad");
+
+    var extra = {};
+    var cad = parseFloat($("cadence").value);
+    if (Number.isFinite(cad) && cad > 0) extra.targetCadence = cad;
+    var asc = parseFloat($("ascent").value);
+    if (Number.isFinite(asc) && asc > 0) extra.ascentMeters = asc;
+
+    $("genBtn").disabled = true;
+
+    try {
+      // 先把折角点平滑成弧线，再叠一层轻微漂移：拐弯自然，每次生成的轨迹也不完全一样
+      var smoothBase = smoothPath(pts, 4.5);
+
+      for (var i = 0; i < count; i++) {
+        msg("正在生成第 " + (i + 1) + "/" + count + " 个…");
+        var pi = wanderRoute(smoothBase, 0.9);
+        if (count > 1 && offsetM > 0) {
+          // 沿已画路线整体滑动起点（不离开路线，形状不变）
+          pi = shiftAlongRoute(pi, offsetM * (i / count) + (Math.random() * 2 - 1) * 0.5);
+        }
+        var curStart = buildStartTime(startDate, i, gapDays);
+        if (fmt !== "fit") {
+          // TCX / GPX：只取本次的时间、心率、配速曲线，本地拼 XML，不额外扣卡
+          var pvBody = {
+            startTime: curStart.toISOString(),
+            points: pointsToWgs84(pi),
+            paceSecondsPerKm: pm * 60 + ps,
+            paceJitterSec: paceJit,
+            paceMode: paceModeVal(),
+            driftMeters: Number.isFinite(drift) ? drift : 1.5,
+            hrRest: hrRest,
+            hrMax: hrMax,
+            lapCount: lapCount,
+            weightKg: weightKg
+          };
+          var pvT = dataTargets();
+          for (var pk in pvT) pvBody[pk] = pvT[pk];
+          var pvRes = await fetch("/api/preview", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pvBody)
+          });
+          if (!pvRes.ok) {
+            var pvErr = await pvRes.json().catch(function () { return {}; });
+            msg(pvErr.error || "生成失败", "bad");
+            return;
+          }
+          var pvData = await pvRes.json();
+          var xml = fmt === "tcx" ? buildTcx(pvData, curStart) : buildGpx(pvData, curStart);
+          var stamp = curStart.getFullYear() + pad2(curStart.getMonth() + 1) + pad2(curStart.getDate()) + "_" + pad2(curStart.getHours()) + pad2(curStart.getMinutes());
+          var kmTag = (pvData.totalDistanceMeters / 1000).toFixed(2);
+          downloadTextFile("run_" + stamp + "_" + kmTag + "km." + fmt, xml, "application/xml");
+        } else {
+          var body = {
+            startTime: curStart.toISOString(),
+            // 高德底图点出来的是 GCJ-02，写进 FIT 前转成 WGS84
+            points: pointsToWgs84(pi),
+            paceSecondsPerKm: pm * 60 + ps,
+            paceJitterSec: paceJit,
+            paceMode: paceModeVal(),
+            driftMeters: Number.isFinite(drift) ? drift : 1.5,
+            hrRest: hrRest,
+            hrMax: hrMax,
+            lapCount: lapCount,
+            variantIndex: i + 1,
+            weightKg: weightKg
+          };
+          var tgt = dataTargets();
+          for (var k in extra) body[k] = extra[k];
+          for (var k2 in tgt) body[k2] = tgt[k2];
+          if (count > 1 && body.randomStart) {
+            body.startFraction = ((i + Math.random() * 0.4) / count) % 1;
+          }
+
+          var res = await fetch("/api/generate-fit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+          });
+
+          if (!res.ok) {
+            var err = await res.json().catch(function () { return {}; });
+            msg(err.error || "生成失败", "bad");
+            return;
+          }
+
+          var blob = await res.blob();
+          var nameH = res.headers.get("X-File-Name");
+          var fname = nameH
+            ? decodeURIComponent(nameH)
+            : "fit_" + (i + 1) + ".fit";
+
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        }
+
+        if (count > 1) await sleepMs(1200);
+      }
+      var fmtLabel = fmt === "fit" ? "FIT" : fmt.toUpperCase();
+      msg("已生成 " + count + " 个 " + fmtLabel + "，已保存到手机 Download/FitTool 目录，也可在下方弹窗直接分享或上传。", "ok");
+    } catch (e) {
+      msg("请求失败：" + (e && e.message ? e.message : e), "bad");
+    } finally {
+      $("genBtn").disabled = false;
+    }
+  }
+  $("genBtn").onclick = generate;
+
+  // ---------- 一键直传 Keep / 咕咚 ----------
+  async function quickDirectUpload(target) {
+    if (pts.length < 2) return msg("请先在地图上画路线或用「📐 形状」生成跑道", "bad");
+
+    var keepToken = localStorage.getItem("kp_token_v1") || "";
+    var codoonToken = localStorage.getItem("codoon_access_token") || "";
+    var codoonUid = localStorage.getItem("codoon_user_id") || "";
+
+    if (target === "keep" && !keepToken) {
+      if (confirm("尚未登录 Keep 账号，现在前往 Keep 页面登录？\n（登录后回这里即可一键直传）")) {
+        location.href = "/m.html?tab=login";
+      }
+      return;
+    }
+    if (target === "codoon" && (!codoonToken || !codoonUid)) {
+      if (confirm("尚未登录咕咚账号，现在前往咕咚页面登录？\n（登录后回这里即可一键直传）")) {
+        location.href = "/codoon-upload.html";
+      }
+      return;
+    }
+
+    var lapCount = lapCountVal();
+    var paceJit = Math.max(0, parseFloat($("paceJit").value) || 0);
+    var pm = parseInt($("paceMin").value, 10) || 7;
+    var ps = parseInt($("paceSec").value, 10) || 0;
+    var hrRest = parseInt($("hrRest").value, 10) || 60;
+    var hrMax = parseInt($("hrMax").value, 10) || 180;
+    var weightKg = parseFloat($("weight").value) || 65;
+    var drift = parseFloat($("drift").value);
+    var startVal = $("startTime").value || localNowValue();
+    var startDate = new Date(startVal);
+    if (Number.isNaN(startDate.getTime())) startDate = new Date();
+    startDate.setSeconds(Math.floor(Math.random() * 60), Math.floor(Math.random() * 1000));
+
+    var btn = target === "keep" ? $("quickKeepBtn") : $("quickCodoonBtn");
+    if (btn) btn.disabled = true;
+    msg("正在生成轨迹并直传至" + (target === "keep" ? " Keep…" : "咕咚…"));
+
+    try {
+      var smoothBase = smoothPath(pts, 4.5);
+      var pi = wanderRoute(smoothBase, 0.9);
+      var body = {
+        startTime: startDate.toISOString(),
+        points: pointsToWgs84(pi),
+        paceSecondsPerKm: pm * 60 + ps,
+        paceJitterSec: paceJit,
+        paceMode: paceModeVal(),
+        driftMeters: Number.isFinite(drift) ? drift : 1.5,
+        hrRest: hrRest,
+        hrMax: hrMax,
+        lapCount: lapCount,
+        variantIndex: 1,
+        weightKg: weightKg
+      };
+      var cad = parseFloat($("cadence").value);
+      if (Number.isFinite(cad) && cad > 0) body.targetCadence = cad;
+      var asc = parseFloat($("ascent").value);
+      if (Number.isFinite(asc) && asc > 0) body.ascentMeters = asc;
+      var tgt = dataTargets();
+      for (var k2 in tgt) body[k2] = tgt[k2];
+
+      var fitRes = await fetch("/api/generate-fit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!fitRes.ok) {
+        var fe = await fitRes.json().catch(function () { return {}; });
+        return msg(fe.error || "生成 FIT 失败", "bad");
+      }
+      var ab = await fitRes.arrayBuffer();
+      var bytes = new Uint8Array(ab);
+      var bin = "";
+      for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      var b64 = btoa(bin);
+      var nameH = fitRes.headers.get("X-File-Name");
+      var fname = nameH ? decodeURIComponent(nameH) : "run.fit";
+
+      if (target === "keep") {
+        var kr = await fetch("/api/keep/upload_fit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_token: keepToken,
+            files: [{ name: fname, data: b64 }]
+          })
+        });
+        var kd = await kr.json();
+        if (kd.ok && kd.success > 0) {
+          msg("✅ 已成功生成并直传 Keep！（" + fname + "）可在 Keep App 刷新查看", "ok");
+        } else {
+          var kErr = kd.msg || (kd.results && kd.results[0] && kd.results[0].msg) || "上传失败";
+          msg("Keep 直传失败：" + kErr, "bad");
+        }
+      } else {
+        var cr = await fetch("/api/codoon/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token: codoonToken,
+            uid: codoonUid,
+            sport: 1,
+            cadence: Number.isFinite(cad) && cad > 0 ? cad : 176,
+            files: [{ name: fname, data: b64 }]
+          })
+        });
+        var cd = await cr.json();
+        if (cd.ok && cd.success > 0) {
+          var item = cd.results && cd.results[0];
+          msg("✅ 已成功生成并直传咕咚！" + (item ? "（" + item.distance + " km · 配速 " + item.pace + "）" : ""), "ok");
+        } else {
+          var cErr = cd.msg || (cd.results && cd.results[0] && cd.results[0].msg) || "上传失败";
+          msg("咕咚直传失败：" + cErr, "bad");
+        }
+      }
+    } catch (e) {
+      msg("直传异常：" + (e && e.message ? e.message : e), "bad");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  if ($("quickKeepBtn")) $("quickKeepBtn").onclick = function () { quickDirectUpload("keep"); };
+  if ($("quickCodoonBtn")) $("quickCodoonBtn").onclick = function () { quickDirectUpload("codoon"); };
+
+  // ---------- 收藏 / 预览 / 导出格式 ----------
+  if ($("savedBtn")) {
+    $("savedBtn").onclick = function () {
+      renderSavedList();
+      openSheet("savedSheet");
+    };
+  }
+  if ($("saveCurBtn")) $("saveCurBtn").onclick = saveCurrentRoute;
+  if ($("saveOnlyBtn")) $("saveOnlyBtn").onclick = saveCurrentRoute;
+  if ($("previewBtn2")) $("previewBtn2").onclick = previewCurve;
+  if ($("dataBtn")) {
+    $("dataBtn").onclick = function () { openSheet("dataSheet"); };
+  }
+  if ($("pvValuesBtn")) $("pvValuesBtn").onclick = previewNumbers;
+  if ($("pvClearBtn")) {
+    $("pvClearBtn").onclick = function () {
+      ["tgtDistance", "tgtDistanceJit", "tgtAvgHr", "tgtAvgHrJit", "tgtCadence", "tgtCadenceJit",
+        "tgtAscent", "tgtAscentJit", "tgtPower", "tgtPowerJit", "tgtCalories", "tgtCaloriesJit"].forEach(function (id) {
+        if ($(id)) $(id).value = "";
+      });
+      if ($("dataHint")) $("dataHint").textContent = "已全部清空，改回自动计算。";
+      msg("数据自定义已清空，全部按自动算", "ok");
+    };
+  }
+  if ($("exportFmt")) {
+    $("exportFmt").onchange = function () {
+      var f = $("exportFmt").value;
+      var txt = f === "fit" ? "保存 FIT" : "保存 " + f.toUpperCase();
+      if ($("genBtnTxt")) $("genBtnTxt").textContent = txt;
+      else $("genBtn").textContent = txt;
+    };
+  }
+
+  // ---------- 工具下拉菜单：点按钮展开，点条目执行 ----------
+  function syncToolState() {
+    var free = $("modeFree") && $("modeFree").classList.contains("on");
+    var editing = $("editBtn") && $("editBtn").textContent.indexOf("开") >= 0;
+    var label = $("toolLabel");
+    if (label) label.textContent = "工具";
+    if ($("topPick")) $("topPick").classList.toggle("on", !free);
+    if ($("topFree")) $("topFree").classList.toggle("on", !!free);
+    if ($("ti-pick")) $("ti-pick").classList.toggle("on", !free);
+    if ($("ti-free")) $("ti-free").classList.toggle("on", !!free);
+    if ($("ti-edit")) $("ti-edit").textContent = editing ? "编辑：关（现在开）" : "编辑：开";
+    if ($("topEdit")) {
+      $("topEdit").textContent = editing ? "编辑 开" : "编辑";
+      $("topEdit").classList.toggle("on", editing);
+    }
+  }
+  function setToolPop(open) {
+    if ($("toolPop")) {
+      $("toolPop").classList.toggle("show", open);
+      if (open) $("toolPop").scrollTop = 0;   // 每次打开都从最上面开始
+    }
+    if ($("toolMask")) $("toolMask").classList.toggle("show", open);
+    if ($("toolBtn")) $("toolBtn").setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if ($("toolBtn")) {
+    $("toolBtn").onclick = function () {
+      setToolPop(!($("toolPop") && $("toolPop").classList.contains("show")));
+    };
+  }
+  if ($("toolMask")) $("toolMask").onclick = function () { setToolPop(false); };
+  // 下拉抓手手势：向上推可收起（和底部面板上拉一个手感）
+  (function bindPopGesture() {
+    var pop = $("toolPop"), grab = $("popGrabber");
+    if (!pop || !grab) return;
+    var startY = 0, dragging = false, dy = 0;
+    grab.addEventListener("touchstart", function (e) {
+      dragging = true; startY = e.touches[0].clientY; dy = 0;
+      pop.style.transition = "none";
+    }, { passive: true });
+    grab.addEventListener("touchmove", function (e) {
+      if (!dragging) return;
+      dy = e.touches[0].clientY - startY;
+      if (dy > 0) dy = 0;              // 顶部抽屉只能往上推收起
+      pop.style.transform = "translateY(" + dy + "px)";
+    }, { passive: true });
+    grab.addEventListener("touchend", function () {
+      if (!dragging) return;
+      dragging = false;
+      pop.style.transition = "";
+      pop.style.transform = "";
+      if (dy < -36) setToolPop(false);
+    });
+  })();
+  Array.prototype.forEach.call(document.querySelectorAll("#toolPop .tool-item"), function (item) {
+    item.onclick = function () {
+      var act = item.getAttribute("data-act");
+      setToolPop(false);
+      if (act === "upload") { location.href = "/m.html"; return; }
+      var map = {
+        pick: "modePick", free: "modeFree", shape: "shapeBtn", edit: "editBtn", undo: "undoBtn",
+        close: "closeBtn", reverse: "reverseBtn", clear: "clearBtn", base: "baseBtn",
+        loc: "locBtn", saved: "savedBtn", data: "dataBtn"
+      };
+      var target = map[act];
+      if (target && $(target)) $(target).click();
+      syncToolState();
+    };
+  });
+
+  // 顶部三个快捷按钮：直接复用大菜单里同名按钮的逻辑，不另写一套
+  (function () {
+    var pair = [["topPick", "modePick"], ["topFree", "modeFree"], ["topUndo", "undoBtn"], ["topClear", "clearBtn"], ["topEdit", "editBtn"]];
+    pair.forEach(function (p) {
+      var b = $(p[0]);
+      if (!b) return;
+      b.onclick = function () {
+        if ($(p[1])) $(p[1]).click();
+        syncToolState();
+      };
+    });
+  })();
+
+  // ---------- 面板开关 ----------
+  function openSheet(id) {
+    closeAllSheets();
+    $(id).classList.add("show");
+  }
+  function closeSheet(id) { $(id).classList.remove("show"); }
+  function closeAllSheets() {
+    ["shapeSheet", "baseSheet", "searchSheet", "savedSheet", "dataSheet"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.classList.remove("show");
+    });
+  }
+  document.querySelectorAll("[data-close]").forEach(function (b) {
+    b.onclick = function () { closeSheet(b.getAttribute("data-close")); };
+  });
+  document.querySelectorAll(".sheet").forEach(function (s) {
+    s.addEventListener("click", function (e) {
+      if (e.target === s) closeAllSheets();
+    });
+  });
+
+  $("shapeBtn").onclick = function () { updateShapeInfo(); openSheet("shapeSheet"); };
+  $("baseBtn").onclick = function () { openSheet("baseSheet"); };
+
+  document.querySelectorAll("#shapeSeg button").forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll("#shapeSeg button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      shapeType = b.getAttribute("data-type");
+      $("shapeTrackRow").style.display = shapeType === "track" ? "block" : "none";
+      $("shapeCircleRow").style.display = shapeType === "circle" ? "block" : "none";
+      $("shapeEllipseRow").style.display = shapeType === "ellipse" ? "block" : "none";
+      updateShapeInfo();
+    };
+  });
+  ["straight", "radius", "circleR", "ellA", "ellB", "step"].forEach(function (id) {
+    $(id).addEventListener("input", updateShapeInfo);
+  });
+  $("shapeApply").onclick = applyShape;
+
+  document.querySelectorAll("#baseSeg button").forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll("#baseSeg button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on");
+      switchBase(b.getAttribute("data-base"));
+      closeSheet("baseSheet");
+    };
+  });
+
+  var locMarker = null;
+  function moveToWgs(wLat, wLng, zoom, label) {
+    var p = basemapIsGcj() ? wgs84ToGcj02(wLat, wLng) : { lat: wLat, lng: wLng };
+    map.setView([p.lat, p.lng], zoom || 16);
+    if (locMarker) map.removeLayer(locMarker);
+    locMarker = L.circleMarker([p.lat, p.lng], {
+      radius: 7,
+      color: "#ffffff",
+      weight: 2,
+      fillColor: "#2563eb",
+      fillOpacity: 0.95
+    }).addTo(map);
+    locMarker._wgs = { lat: wLat, lng: wLng };
+    if (label) locMarker.bindPopup(label);
+  }
+
+  // ---------- 搜地点 ----------
+  "searchBtn";
+  var searchBtnAdded = false;
+  (function ensureSearchBtn() {
+    var t = $("locBtn");
+    t.onclick = function () {
+      if (navigator.geolocation) {
+        msg("正在定位…");
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            moveToWgs(pos.coords.latitude, pos.coords.longitude, 16, "当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）");
+            msg("已定位到当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）", "ok");
+          },
+          function () { openSheet("searchSheet"); },
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        );
+      } else {
+        openSheet("searchSheet");
+      }
+    };
+  })();
+
+  function doSearch() {
+    var q = ($("searchInput").value || "").trim();
+    if (!q) return;
+    $("searchList").innerHTML = "搜索中…";
+    fetch("/api/geocode?q=" + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var list = $("searchList");
+        list.innerHTML = "";
+        var feats = (data && data.features) || [];
+        if (!feats.length) { list.textContent = "没搜到，换个词试试（国外源，国内地名可能不全）"; return; }
+        feats.forEach(function (f) {
+          var co = f.geometry && f.geometry.coordinates;
+          if (!co) return;
+          var name = (f.properties && (f.properties.name || f.properties.street)) || "未命名";
+          var city = (f.properties && (f.properties.city || f.properties.state)) || "";
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = name + (city ? "（" + city + "）" : "");
+          b.onclick = function () {
+            moveToWgs(co[1], co[0], 16, name);
+            closeSheet("searchSheet");
+            msg("已定位到 " + name, "ok");
+          };
+          list.appendChild(b);
+        });
+      })
+      .catch(function () { $("searchList").textContent = "搜索失败"; });
+  }
+  $("searchGo").onclick = doSearch;
+  $("searchInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") doSearch();
+  });
+
+  // ---------- 顶部地址搜索（搜索框 + 搜索 / 定位 两个独立按钮） ----------
+  function doTopSearch() {
+    var q = ($("topSearchInput").value || "").trim();
+    if (!q) return msg("先输入要搜的地名", "bad");
+    var box = $("topSearchList");
+    box.classList.add("show");
+    box.innerHTML = "<div class='empty'>搜索中…</div>";
+    fetch("/api/geocode?q=" + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var feats = (data && data.features) || [];
+        box.innerHTML = "";
+        if (!feats.length) {
+          box.innerHTML = "<div class='empty'>没搜到，换个词试试</div>";
+          return;
+        }
+        feats.forEach(function (f) {
+          var co = f.geometry && f.geometry.coordinates;
+          if (!co) return;
+          var name = (f.properties && (f.properties.name || f.properties.street)) || "未命名";
+          var city = (f.properties && (f.properties.city || f.properties.state)) || "";
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = name + (city ? "（" + city + "）" : "");
+          b.onclick = function () {
+            moveToWgs(co[1], co[0], 16, name);
+            box.classList.remove("show");
+            msg("已定位到 " + name, "ok");
+          };
+          box.appendChild(b);
+        });
+      })
+      .catch(function () {
+        box.innerHTML = "<div class='empty'>搜索失败，检查更新服务器</div>";
+      });
+  }
+  $("topSearchGo").onclick = doTopSearch;
+  $("topSearchInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); doTopSearch(); }
+  });
+  $("topLocBtn").onclick = function () {
+    if (!navigator.geolocation) return msg("当前浏览器不支持定位", "bad");
+    msg("正在定位…");
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        moveToWgs(pos.coords.latitude, pos.coords.longitude, 16, "当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）");
+        msg("已定位到当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）", "ok");
+      },
+      function () { msg("定位失败：请在手机权限中允许 FitTool 访问位置，并开启 GPS 定位服务", "bad"); },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+  map.on("click", function () { var box = $("topSearchList"); if (box) box.classList.remove("show"); });
+
+  // ---------- 自适应地图高度 ----------
+  $("expandBtn").onclick = function () {
+    var p = $("panel");
+    var collapsed = p.classList.toggle("collapsed");
+    $("expandBtn").textContent = collapsed ? "参数 ▾" : "收起 ▴";
+    p.style.height = "";
+    setTimeout(layout, 60);
+  };
+
+  function layout() {
+    var h = $("panel").offsetHeight;
+    var maxH = Math.round(window.innerHeight * 0.88);
+    document.documentElement.style.setProperty("--panelH", Math.min(h, maxH) + "px");
+    if (map) map.invalidateSize();
+  }
+
+  // ---- 面板上下拖动：抓手上滑展开参数、下拉收起 ----
+  (function panelResize() {
+    var wrap = $("grabberWrap");
+    var panel = $("panel");
+    var dragging = false, startY = 0, startH = 0, maxH = 0;
+    wrap.addEventListener("pointerdown", function (ev) {
+      dragging = true;
+      startY = ev.clientY;
+      startH = panel.offsetHeight;
+      maxH = Math.round(window.innerHeight * 0.86);
+      try { wrap.setPointerCapture(ev.pointerId); } catch (e) {}
+      panel.style.maxHeight = "none";
+      panel.style.height = startH + "px";
+      if (ev.cancelable) ev.preventDefault();
+    });
+    wrap.addEventListener("pointermove", function (ev) {
+      if (!dragging) return;
+      var dy = startY - ev.clientY;              // 手指上滑为正
+      var h = Math.max(96, Math.min(maxH, startH + dy));
+      panel.style.height = h + "px";
+      layout();
+      if (ev.cancelable) ev.preventDefault();
+    });
+    function stop() {
+      if (!dragging) return;
+      dragging = false;
+      var h = panel.offsetHeight;
+      if (h < 140) {
+        panel.classList.add("collapsed");
+        $("expandBtn").textContent = "参数 ▾";
+        panel.style.height = "";
+        panel.style.maxHeight = "";
+      } else {
+        panel.classList.remove("collapsed");
+        $("expandBtn").textContent = "收起 ▴";
+      }
+      layout();
+    }
+    wrap.addEventListener("pointerup", stop);
+    wrap.addEventListener("pointercancel", stop);
+  })();
+
+  window.addEventListener("resize", layout);
+  window.addEventListener("orientationchange", function () { setTimeout(layout, 300); });
+  layout();
+  setTimeout(layout, 400);
+
+  // ---------- 安卓返回键拦截：优先关弹层/收起面板 ----------
+  window.__ftHandleBack = function () {
+    var toast = document.getElementById("ftNativeToast");
+    if (toast && toast.style.display !== "none") {
+      toast.style.display = "none";
+      return true;
+    }
+    var pop = $("toolPop");
+    if (pop && pop.classList.contains("show")) {
+      setToolPop(false);
+      return true;
+    }
+    var searchList = $("topSearchList");
+    if (searchList && searchList.classList.contains("show")) {
+      searchList.classList.remove("show");
+      return true;
+    }
+    var sheets = ["shapeSheet", "baseSheet", "searchSheet", "savedSheet", "dataSheet"];
+    for (var i = 0; i < sheets.length; i++) {
+      var s = $(sheets[i]);
+      if (s && s.classList.contains("show")) {
+        s.classList.remove("show");
+        return true;
+      }
+    }
+    var panel = $("panel");
+    if (panel && !panel.classList.contains("collapsed")) {
+      panel.classList.add("collapsed");
+      $("expandBtn").textContent = "参数 ▾";
+      panel.style.height = "";
+      panel.style.maxHeight = "";
+      layout();
+      return true;
+    }
+    if (mode !== "pan") {
+      setMode("pan");
+      return true;
+    }
+    return false;
+  };
+
+  // ---------- 启动 ----------
+  (function wireMobileGuideAndToast() {
+    var toastTimer = null;
+    var bootTs = Date.now();
+    var origMsg = msg;
+    msg = function (text, kind) {
+      origMsg(text, kind);
+      if (Date.now() - bootTs < 1500) return;
+      var s = String(text || "").trim();
+      if (!s || /^已添加/.test(s)) return;
+      var box = $("mFloatToast");
+      var txt = $("mFloatToastTxt");
+      if (!box || !txt) return;
+      txt.textContent = s.length > 34 ? s.slice(0, 34) + "…" : s;
+      box.className = "m-float-toast show" + (kind === "ok" ? " ok" : kind === "bad" ? " bad" : "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { box.classList.remove("show"); }, 2600);
+    };
+    if ($("mGuideTrackBtn")) {
+      $("mGuideTrackBtn").addEventListener("click", function () {
+        if ($("shapeType")) {
+          $("shapeType").value = "track";
+          $("shapeType").dispatchEvent(new Event("change"));
+        }
+        if ($("shapeApply")) $("shapeApply").click();
+        else if ($("railShape")) $("railShape").click();
+      });
+    }
+    if ($("mGuideLocBtn")) {
+      $("mGuideLocBtn").addEventListener("click", function () {
+        if ($("topLocBtn")) $("topLocBtn").click();
+        else if ($("locBtn")) $("locBtn").click();
+      });
+    }
+  })();
+
+  // ---------- 日间 / 夜间模式切换 ----------
+  (function initMobileTheme() {
+    var THEME_KEY = "ft_mobile_theme_v1";
+    var cur = "day";
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved === "night" || saved === "day") cur = saved;
+    } catch (e) {}
+
+    function applyTheme(mode, notify) {
+      cur = mode === "night" ? "night" : "day";
+      var isDark = cur === "night";
+      document.body.classList.toggle("dark", isDark);
+      try { localStorage.setItem(THEME_KEY, cur); } catch (e) {}
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", isDark ? "#0f172a" : "#ffffff");
+      var btn = $("mThemeBtn");
+      if (btn) {
+        var tip = isDark ? "当前夜间模式，点击切回日间模式" : "当前日间模式，点击切换夜间模式";
+        btn.title = tip;
+        btn.setAttribute("aria-label", tip);
+        if (notify) {
+          btn.classList.remove("spin");
+          void btn.offsetWidth;
+          btn.classList.add("spin");
+        }
+      }
+      if (notify) {
+        msg(isDark ? "已切换至夜间模式（方案 D 深邃石墨）" : "已切换至日间模式（方案 D 清爽留白）", "ok");
+      }
+    }
+
+    applyTheme(cur, false);
+    if ($("mThemeBtn")) {
+      $("mThemeBtn").addEventListener("click", function () {
+        applyTheme(cur === "night" ? "day" : "night", true);
+      });
+    }
+  })();
+
+  loadRoute();
+  setMode("pan");          // 默认浏览模式：单指自由拖动地图找位置，绝不误触画线
+  syncToolState();
+  syncGuideChip();
+  msg("浏览模式：自由拖动地图找位置，点右侧「手绘 / 点选 / 形状」开始画线，或点右上定位图标。");
+})();
+</script>
+</body>
+</html>

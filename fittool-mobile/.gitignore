@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# Android build caches & local keystore (keep source, exclude large build outputs)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/fittool-release.jks
+android/capacitor-cordova-android-plugins/build/
+
+# iOS Pods & Xcode build artifacts (installed fresh by macOS CI)
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.xcarchive
+*.ipa

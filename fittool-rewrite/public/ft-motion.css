@@ -1,0 +1,677 @@
+/* ================================================================
+   FitTool Motion & Workflow UI Layer
+   - 硬件加速 transform/opacity 动效（零重排、拖拽地图零卡顿）
+   - 适配灵动（暗色）/ 晨光（浅色）/ 简约（经典）三套主题
+   ================================================================ */
+
+:root {
+  --ft-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ft-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ---------- 0. 方案 D 无损 2px 圆角 SVG 图标系统 ---------- */
+.ft-ic {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: 0 0 auto;
+  vertical-align: -2px;
+  transition: transform 180ms var(--ft-ease-spring);
+}
+.ft-ic-lg { width: 18px; height: 18px; }
+.ft-ic-sm { width: 13.5px; height: 13.5px; }
+button:hover > .ft-ic, .qs-btn:hover .ft-ic { transform: scale(1.08); }
+.tb-group button, .locate-actions button, .qs-sub-btn, .btn-preview, .btn-generate, .map-guide-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.sb-card-head > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  padding: 0 !important;
+  border-radius: 8px !important;
+}
+.theme-toggle-btn .ic-sun, .theme-toggle-btn .ic-moon {
+  align-items: center;
+  justify-content: center;
+}
+.theme-toggle-btn.theme-spin svg {
+  animation: ftThemeSpin 340ms var(--ft-ease-spring);
+}
+@keyframes ftThemeSpin {
+  0% { transform: rotate(-90deg) scale(0.75); opacity: 0.4; }
+  100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+
+/* ---------- 1. 左侧 3 步工作流导航栏 ---------- */
+.sb-stepper {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.sb-step-slider {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc((100% - 14px) / 3);
+  height: calc(100% - 6px);
+  border-radius: 7px;
+  background: linear-gradient(135deg, #2563eb, #0891b2);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35);
+  transition: transform 260ms var(--ft-ease-spring);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.sb-step-btn {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px !important;
+  border: none !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: #64748b !important;
+  cursor: pointer;
+  transition: color 180ms ease, transform 140ms ease;
+  white-space: nowrap;
+}
+
+.sb-step-btn:hover {
+  filter: none !important;
+  box-shadow: none !important;
+}
+
+.sb-step-btn.active {
+  color: #ffffff !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.sb-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.28);
+  transition: background 200ms ease, transform 200ms var(--ft-ease-spring);
+}
+
+.sb-step-btn.active .sb-step-num {
+  background: rgba(255, 255, 255, 0.26);
+  color: #fff;
+}
+
+.sb-step-btn.done .sb-step-num {
+  background: #10b981;
+  color: #fff;
+}
+
+.sb-step-page {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sb-step-page.active {
+  display: flex;
+  animation: ftTabIn 220ms var(--ft-ease-spring) both;
+}
+
+@keyframes ftTabIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 快捷起手动作组 */
+.quick-start-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.qs-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 6px !important;
+  border-radius: 10px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.25;
+  transition: transform 160ms var(--ft-ease-spring), box-shadow 180ms ease, filter 160ms ease !important;
+}
+
+.qs-btn .qs-ico {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.qs-btn:hover {
+  transform: translateY(-2px);
+}
+
+.qs-btn:active {
+  transform: scale(0.96);
+}
+
+.qs-sub-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.qs-sub-btn {
+  padding: 6px 6px !important;
+  font-size: 11.5px !important;
+  border-radius: 8px !important;
+}
+
+.save-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px dashed rgba(148, 163, 184, 0.3);
+  font-size: 11.5px;
+}
+
+.save-summary-bar .ss-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.save-summary-bar button {
+  padding: 4px 10px !important;
+  font-size: 11px !important;
+  border-radius: 6px !important;
+  white-space: nowrap;
+}
+
+/* 步骤底部引导跳转条 */
+.step-next-btn {
+  width: 100%;
+  padding: 8px 12px !important;
+  border-radius: 9px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 160ms var(--ft-ease-spring), filter 160ms ease !important;
+}
+
+.step-next-btn:hover {
+  transform: translateY(-1px);
+}
+
+/* ---------- 2. 顶部模式组滑块指示器 ---------- */
+.tb-mode-group {
+  position: relative;
+}
+
+.tb-mode-slider {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  height: calc(100% - 8px);
+  border-radius: 8px;
+  background: linear-gradient(135deg, #0891b2, #2563eb);
+  box-shadow: 0 2px 12px rgba(34, 211, 238, 0.38);
+  transition: transform 240ms var(--ft-ease-spring), width 240ms var(--ft-ease-spring);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.tb-mode-group .tb-seg {
+  position: relative;
+  z-index: 1;
+  transition: color 180ms ease, transform 140ms ease !important;
+}
+
+.tb-mode-group .tb-seg.active {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
+
+/* ---------- 3. 地图底部上下文引导浮条 ---------- */
+.map-guide-pill {
+  position: fixed;
+  left: calc(50% + 175px);
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #f1f5f9;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35), 0 0 18px rgba(34, 211, 238, 0.14);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition: left 260ms var(--ft-ease-spring), opacity 200ms ease, transform 220ms var(--ft-ease-spring);
+  animation: ftBarUp 280ms var(--ft-ease-spring) both;
+}
+
+body.sidebar-collapsed .map-guide-pill,
+body.sidebar-collapsed .shape-tune-bar {
+  left: 50%;
+}
+
+.map-guide-pill .mg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22d3ee;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.75);
+  flex: 0 0 auto;
+}
+
+.map-guide-pill.ready .mg-dot {
+  background: #10b981;
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.75);
+}
+
+.map-guide-pill .mg-text {
+  font-weight: 500;
+  color: #e2e8f0;
+}
+
+.map-guide-pill button {
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  border: none !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+  transition: transform 140ms ease, background 160ms ease !important;
+}
+
+.map-guide-pill button:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+  transform: translateY(-1px);
+}
+
+.map-guide-pill button.mg-primary {
+  background: linear-gradient(135deg, #0891b2, #2563eb) !important;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.4) !important;
+}
+
+.map-guide-pill button.mg-success {
+  background: linear-gradient(135deg, #059669, #10b981) !important;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.4) !important;
+}
+
+/* ---------- 4. 弹层、模态窗、卡片与微交互动画 ---------- */
+@keyframes ftPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ftBarUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes ftModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ftBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ftKpiPop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ftShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  85% { transform: translateX(2px); }
+}
+
+@keyframes ftCtaSweep {
+  0% { transform: translateX(-140%) skewX(-22deg); }
+  38%, 100% { transform: translateX(260%) skewX(-22deg); }
+}
+
+.ft-pop-in {
+  animation: ftPopIn 200ms var(--ft-ease-spring) both;
+  transform-origin: top right;
+}
+
+.ft-bar-in {
+  animation: ftBarUp 240ms var(--ft-ease-spring) both;
+}
+
+.pl-modal.ft-modal-open {
+  animation: ftBackdropIn 180ms ease both;
+}
+
+.pl-modal.ft-modal-open .pl-card {
+  animation: ftModalIn 240ms var(--ft-ease-spring) both;
+}
+
+.kpi-cell b {
+  display: inline-block;
+  transition: color 180ms ease;
+}
+
+.kpi-cell b.ft-kpi-pop {
+  animation: ftKpiPop 260ms var(--ft-ease-spring);
+}
+
+.ft-shake {
+  animation: ftShake 320ms ease;
+}
+
+/* 按钮触感与主 CTA 准备就绪流光 */
+button {
+  transition: transform 140ms var(--ft-ease-spring), filter 160ms ease, box-shadow 180ms ease, background 180ms ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sidebar {
+  transition: transform 280ms var(--ft-ease-spring), opacity 220ms ease !important;
+}
+
+.sb-card {
+  transition: border-color 200ms ease, box-shadow 220ms ease, transform 200ms var(--ft-ease-spring);
+}
+
+.sb-card:hover {
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.btn-generate {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-generate.cta-ready::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  animation: ftCtaSweep 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.btn-generate.is-busy {
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.btn-generate.is-busy::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: ftSpin 700ms linear infinite;
+}
+
+@keyframes ftSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* 已生成文件卡片里的快捷上传按钮 */
+.sf-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.28);
+}
+
+.sf-actions button {
+  flex: 1;
+  padding: 6px 8px !important;
+  font-size: 11.5px !important;
+  border-radius: 7px !important;
+}
+
+/* ---------- 5. 右下角浮动 Toast 通知系统 ---------- */
+#ftToastHost {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 340px;
+}
+
+.ft-toast {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f1f5f9;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+  font-size: 12.5px;
+  line-height: 1.45;
+  pointer-events: auto;
+  animation: ftToastIn 260ms var(--ft-ease-spring) both;
+}
+
+.ft-toast.ft-out {
+  animation: ftToastOut 220ms ease forwards;
+}
+
+.ft-toast .ft-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  flex: 0 0 auto;
+  background: rgba(56, 189, 248, 0.2);
+  color: #38bdf8;
+}
+
+.ft-toast.ft-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.ft-toast.ft-ok .ft-ico {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+.ft-toast.ft-err {
+  border-color: rgba(244, 63, 94, 0.48);
+}
+
+.ft-toast.ft-err .ft-ico {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fb7185;
+}
+
+.ft-toast .ft-txt {
+  flex: 1;
+  word-break: break-word;
+}
+
+.ft-toast .ft-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: #38bdf8;
+  transform-origin: left center;
+  animation: ftToastBar 3200ms linear forwards;
+}
+
+.ft-toast.ft-ok .ft-progress {
+  background: #10b981;
+}
+
+.ft-toast.ft-err .ft-progress {
+  background: #f43f5e;
+}
+
+@keyframes ftToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ftToastOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+}
+
+@keyframes ftToastBar {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* ---------- 6. 拖拽地图 & 降动效保护（绝对零卡顿） ---------- */
+.paused-anim .btn-generate.cta-ready::after,
+.paused-anim .ft-toast .ft-progress,
+.paused-anim .map-guide-pill .mg-dot {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- 7. 地图缩放控件防遮挡（固定于地图左下角） ---------- */
+#map .leaflet-top.leaflet-left {
+  top: auto !important;
+  bottom: 22px !important;
+  left: 16px !important;
+}
+#map .leaflet-bar {
+  border: 1px solid rgba(148, 163, 184, 0.35) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14) !important;
+}

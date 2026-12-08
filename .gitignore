@@ -1,0 +1,36 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# Binaries & installers
+*.exe
+*.apk
+*.ipa
+*.blockmap
+*.dmg
+*.zip
+
+# Desktop runtime data
+fittool-rewrite/keep-templates/*
+!fittool-rewrite/keep-templates/.gitkeep
+
+# Android build caches & signing keystore
+fittool-mobile/android/.gradle/
+fittool-mobile/android/build/
+fittool-mobile/android/app/build/
+fittool-mobile/android/local.properties
+fittool-mobile/android/fittool-release.jks
+fittool-mobile/android/capacitor-cordova-android-plugins/build/
+*.jks
+*.keystore
+
+# iOS Pods & Xcode build artifacts
+fittool-mobile/ios/App/Pods/
+fittool-mobile/ios/App/build/
+fittool-mobile/ios/DerivedData/
+*.xcarchive
