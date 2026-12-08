@@ -35,6 +35,7 @@ jobs:
         run: |
           npm install
           if [ -d "../fittool-rewrite/src" ]; then
+            (cd ../fittool-rewrite && npm install --omit=dev --ignore-scripts)
             npm run build:web
           fi
           npx cap sync ios
