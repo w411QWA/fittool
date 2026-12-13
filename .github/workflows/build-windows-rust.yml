@@ -1,4 +1,4 @@
-name: Build Windows Rust Desktop
+name: Build Windows (Portable + Setup)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [ main, master ]
     paths:
       - 'fittool-rust/**'
-      - 'fittool-mobile/src/pages/**'
+      - 'fittool-mobile/src/pages/codoon-upload.html'
       - 'scripts/sync-pages.mjs'
       - 'scripts/build-rust.mjs'
       - '.github/workflows/build-windows-rust.yml'
@@ -26,17 +26,17 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Sync PWA pages & build Rust desktop + server
+      - name: Build Windows Portable + Setup Installer
         run: node scripts/build-rust.mjs --no-wasm
 
-      - name: Run Rust workspace unit tests
+      - name: Run Rust workspace tests
         working-directory: fittool-rust
         run: cargo test --workspace
 
-      - name: Upload Windows Rust artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PaceLab-3.20.80-Windows-Rust
+          name: PaceLab-3.20.80-Windows
           path: |
-            fittool-rust/dist/PaceLab-3.20.80-Rust-Portable.exe
-            fittool-rust/dist/PaceLab-3.20.80-Rust-Server.exe
+            fittool-rust/dist/PaceLab-3.20.80-Windows-Portable.exe
+            fittool-rust/dist/PaceLab-3.20.80-Windows-Setup.exe

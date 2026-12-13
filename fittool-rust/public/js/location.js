@@ -414,8 +414,6 @@ export function initLocation(ctx) {
   const plModal = document.getElementById("phoneLocateModal");
   const plModalTitle = document.getElementById("plModalTitle");
   const plDesc = document.getElementById("plDesc");
-  const plModeGpsBtn = document.getElementById("plModeGpsBtn");
-  const plModePwaBtn = document.getElementById("plModePwaBtn");
   const plCloseBtn = document.getElementById("plCloseBtn");
   const plQrBox = document.getElementById("plQrBox");
   const plIpRow = document.getElementById("plIpRow");
@@ -428,7 +426,6 @@ export function initLocation(ctx) {
   const plCoordApplyBtn = document.getElementById("plCoordApplyBtn");
 
   let activeSession = null;
-  let modalMode = "gps"; // "gps" | "pwa"
   let pollTimer = null;
   let lastAppliedSeq = 0;
 
@@ -446,10 +443,7 @@ export function initLocation(ctx) {
 
   async function refreshQrForIp(ip) {
     if (!activeSession) return;
-    const url =
-      modalMode === "pwa"
-        ? `https://${ip}:${activeSession.httpsPort}/draw`
-        : `https://${ip}:${activeSession.httpsPort}/p?s=${encodeURIComponent(activeSession.sid)}`;
+    const url = `https://${ip}:${activeSession.httpsPort}/p?s=${encodeURIComponent(activeSession.sid)}`;
     if (plUrlText) plUrlText.value = url;
     try {
       const resp = await fetch(`/api/phone-locate/qr?u=${encodeURIComponent(url)}`);
@@ -506,37 +500,27 @@ export function initLocation(ctx) {
     }, 1200);
   }
 
-  async function openPhoneModal(mode = "gps") {
+  async function openPhoneModal() {
     if (!plModal) return;
-    modalMode = mode === "pwa" ? "pwa" : "gps";
     plModal.style.display = "flex";
     stopPhonePoll();
 
-    if (plModeGpsBtn) plModeGpsBtn.style.opacity = modalMode === "gps" ? "1" : "0.6";
-    if (plModePwaBtn) plModePwaBtn.style.opacity = modalMode === "pwa" ? "1" : "0.6";
     if (plModalTitle) {
-      plModalTitle.textContent =
-        modalMode === "pwa" ? "🍎 苹果 / 手机扫码全屏使用 (PWA)" : "📱 手机扫码高精度 GPS 定位";
+      plModalTitle.textContent = "📱 手机扫码高精度 GPS 定位";
     }
     if (plDesc) {
       plDesc.innerHTML =
-        modalMode === "pwa"
-          ? "让 iPhone / iPad 与电脑处于<b>同一 Wi-Fi</b>（或电脑连手机热点），用系统相机扫码并在 <b>Safari</b> 打开后，点底部 <b>「分享 ↑ → 添加到主屏幕」</b>，即可免签名全屏画路线、用真 GPS 定位与直传 Keep / 咕咚！"
-          : "让手机与电脑处于<b>同一 Wi-Fi</b>（或电脑连手机热点），用手机系统相机或浏览器扫码，即可借用手机硬件 GPS 将 1~5 米级坐标实时回传至电脑地图。";
+        "让手机与电脑处于<b>同一 Wi-Fi</b>（或电脑连手机热点），用手机系统相机或浏览器扫码，即可借用手机硬件 GPS 将 1~5 米级坐标实时回传至电脑地图。";
     }
     if (plQrBox) plQrBox.textContent = "正在启动局域网 HTTPS 通道…";
     if (plStatus) {
       plStatus.className = "pl-status";
-      plStatus.textContent =
-        modalMode === "pwa"
-          ? "请用 iPhone 相机扫码，在 Safari 打开并「添加到主屏幕」"
-          : "等待手机扫码连接…";
+      plStatus.textContent = "等待手机扫码连接…";
     }
     lastAppliedSeq = 0;
 
     try {
-      const endpoint = modalMode === "pwa" ? "/api/ios-pwa/qr" : "/api/phone-locate/session";
-      const resp = await fetch(endpoint, { method: modalMode === "pwa" ? "GET" : "POST" });
+      const resp = await fetch("/api/phone-locate/session", { method: "POST" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       activeSession = data;
@@ -558,7 +542,7 @@ export function initLocation(ctx) {
         }
         plIpRow.style.display = ips.length > 1 ? "flex" : "none";
       }
-      if (modalMode === "gps" && data.sid) {
+      if (data.sid) {
         startPhonePoll(data.sid);
       }
     } catch {
@@ -572,21 +556,7 @@ export function initLocation(ctx) {
   }
 
   if (phoneLocateBtn) {
-    phoneLocateBtn.addEventListener("click", () => openPhoneModal("gps"));
-  }
-  if (plModeGpsBtn) {
-    plModeGpsBtn.addEventListener("click", () => openPhoneModal("gps"));
-  }
-  if (plModePwaBtn) {
-    plModePwaBtn.addEventListener("click", () => openPhoneModal("pwa"));
-  }
-  const openIosPwaBtn = document.getElementById("openIosPwaBtn");
-  if (openIosPwaBtn) {
-    openIosPwaBtn.addEventListener("click", () => {
-      const sp = document.getElementById("settingsPanel");
-      if (sp) sp.style.display = "none";
-      openPhoneModal("pwa");
-    });
+    phoneLocateBtn.addEventListener("click", () => openPhoneModal());
   }
   if (plCloseBtn) {
     plCloseBtn.addEventListener("click", closePhoneModal);

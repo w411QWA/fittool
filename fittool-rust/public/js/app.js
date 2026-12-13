@@ -132,8 +132,6 @@ function getSubWindowKey(url) {
     const p = (u.pathname || "/").replace(/\/+$/, "").toLowerCase();
     if (p === "/keep-upload.html") return "fittool_keep_upload";
     if (p === "/codoon-upload.html") return "fittool_codoon_upload";
-    if (p === "/draw") return "fittool_draw";
-    if (p === "/m.html") return "fittool_mobile_keep";
     return "fittool_sub_" + p.replace(/[^a-z0-9]/g, "_");
   } catch {
     return "fittool_sub_window";
@@ -176,12 +174,6 @@ window.openSubToolWindow = function openSubToolWindow(url) {
   document.getElementById(id)?.addEventListener("click", () => {
     window.openSubToolWindow("/codoon-upload.html");
   });
-});
-document.getElementById("openDrawBtn")?.addEventListener("click", () => {
-  window.openSubToolWindow("/draw");
-});
-document.getElementById("openMobileBtn")?.addEventListener("click", () => {
-  window.openSubToolWindow("/m.html");
 });
 
 setTimeout(() => {

@@ -13,7 +13,7 @@ use config::ServerConfig;
 use fittool_core::APP_VERSION;
 use routes::keep::KeepRuntimeState;
 use routes::map::{prune_tile_cache, MapRuntimeState};
-use routes::phone_locate::{list_lan_ips, PhoneLocateState};
+use routes::phone_locate::PhoneLocateState;
 use rust_embed::Embed;
 use serde_json::json;
 use std::net::SocketAddr;
@@ -108,7 +108,6 @@ pub fn build_app(config: ServerConfig) -> (Router, Arc<AppState>) {
 
     let router = Router::new()
         .route("/", get(|| async { serve_embedded_path("index.html") }))
-        .route("/draw", get(|| async { serve_embedded_path("draw.html") }))
         .route("/api/app-version", get(|| async { Json(json!({ "version": APP_VERSION, "engine": "rust" })) }))
         .merge(routes::fit::router())
         .merge(routes::keep::router())
@@ -125,12 +124,12 @@ pub fn build_app(config: ServerConfig) -> (Router, Arc<AppState>) {
     (router, state)
 }
 
-pub async fn find_available_port(preferred: u16) -> u16 {
-    if TcpListener::bind(("0.0.0.0", preferred)).await.is_ok() {
+pub async fn find_available_port(host: &str, preferred: u16) -> u16 {
+    if TcpListener::bind((host, preferred)).await.is_ok() {
         return preferred;
     }
     for p in 3100..3200 {
-        if TcpListener::bind(("0.0.0.0", p)).await.is_ok() {
+        if TcpListener::bind((host, p)).await.is_ok() {
             return p;
         }
     }
@@ -138,7 +137,7 @@ pub async fn find_available_port(preferred: u16) -> u16 {
 }
 
 pub async fn start_server(host: &str, preferred_port: u16) -> std::io::Result<(u16, tokio::task::JoinHandle<()>)> {
-    let port = find_available_port(preferred_port).await;
+    let port = find_available_port(host, preferred_port).await;
     let listener = TcpListener::bind((host, port)).await?;
     let actual_port = listener.local_addr()?.port();
 
@@ -151,15 +150,7 @@ pub async fn start_server(host: &str, preferred_port: u16) -> std::io::Result<(u
         prune_tile_cache(cache_dir).await;
     });
 
-    let lan_ip = list_lan_ips()
-        .first()
-        .map(|i| i.ip.clone())
-        .unwrap_or_else(|| "127.0.0.1".into());
-    if lan_ip != "127.0.0.1" {
-        println!("[FitTool-Rust] 服务已启动: http://127.0.0.1:{actual_port} | 局域网: http://{lan_ip}:{actual_port} (v{APP_VERSION})");
-    } else {
-        println!("[FitTool-Rust] 服务已启动: http://127.0.0.1:{actual_port} (v{APP_VERSION})");
-    }
+    println!("[PaceLab] 本地内嵌服务已就绪: http://127.0.0.1:{actual_port} (v{APP_VERSION})");
 
     let handle = tokio::spawn(async move {
         let _ = axum::serve(

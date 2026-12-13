@@ -1,45 +1,53 @@
 # 迹步 · PaceLab 全平台源码仓库（Rust 主架构）
 
-本仓库统一管理 **迹步 · PaceLab**（原 FitTool）全平台源码，当前已全面切换为 **Rust 核心 + 原生桌面端 + 移动端 WASM** 架构：
+本仓库统一管理 **迹步 · PaceLab**（原 FitTool）的 **4 个独立客户端版本**源码，采用 **Rust 核心 + Windows 原生桌面端 + 移动端 WASM** 架构（不提供独立网页版 / PWA）：
 
-- `fittool-rust/`：Rust Workspace，包含全平台统一核心引擎与桌面/服务端：
-  - `crates/fittool-core`：纯 Rust 跑步仿真、FIT 二进制编解码、GCJ-02/WGS-84 坐标转换、Keep / 咕咚协议与 UTF-8 ZIP 归档
-  - `crates/fittool-server`：基于 Axum 的本地 HTTP/按需自签名 HTTPS 服务 + 局域网手机 PWA（通过 `rust-embed` 内嵌 `fittool-rust/public/`）
-  - `crates/fittool-desktop`：基于 `tao` + `wry`（WebView2）的 Windows 原生单文件便携桌面端（含单实例互斥锁、二级窗口防多开守卫与托盘保护）
-  - `crates/fittool-wasm`：编译为 `wasm32-unknown-unknown`，供 Android / iOS 独立离线 App 直接调用
-  - `public/`：桌面端与局域网 PWA 前端静态页面（方案 D 日/夜间模式）
-- `fittool-mobile/`：基于 Capacitor 6 + Rust WASM 的 Android / iOS 独立离线 App（内嵌 `fittool_wasm.wasm`、高德/天地图底图、Keep / 咕咚直传）
+| 版本 | 产物 | 说明 |
+| :--- | :--- | :--- |
+| **Windows 安装版** | `fittool-rust/dist/PaceLab-3.20.80-Windows-Setup.exe` | NSIS 中文安装向导，自动创建桌面/开始菜单快捷方式与卸载入口 |
+| **Windows 便携版** | `fittool-rust/dist/PaceLab-3.20.80-Windows-Portable.exe` | Rust `tao` + `wry`（WebView2）单文件绿色便携版，双击即用 |
+| **安卓版** | `fittool-mobile/dist/PaceLab-3.20.80-Android.apk` | Capacitor 6 + Rust WASM 离线独立 App |
+| **iOS 版** | `fittool-mobile/dist/PaceLab-3.20.80-iOS.ipa` | Capacitor 6 + Rust WASM 离线独立未签名 IPA |
+
+## 目录结构
+
+- `fittool-rust/`：Rust Workspace 与桌面端前端资源
+  - `crates/fittool-core`：纯 Rust 跑步仿真、FIT 二进制编解码、GCJ-02/WGS-84 坐标转换、Keep / 咕咚协议与 UTF-8 ZIP
+  - `crates/fittool-server`：供桌面端内嵌使用的本地回环（`127.0.0.1`）服务库（不产出独立网页服务器）
+  - `crates/fittool-desktop`：Windows 原生桌面端外壳（单实例互斥锁、二级窗口防多开守卫、托盘保护）
+  - `crates/fittool-wasm`：编译为 `wasm32-unknown-unknown` 供 Android / iOS App 调用
+  - `installer/pacelab.nsi`：Windows 安装版 NSIS 打包脚本
+  - `public/`：桌面端内嵌 UI 静态资源（方案 D 日/夜间模式）
+- `fittool-mobile/`：Android / iOS 独立离线 App（Capacitor 6 + Rust WASM）
+- `assets/pacelab-master.png`：1024×1024 高清主图标母版
 - `scripts/`：构建与页面同步脚本（`build-rust.mjs`、`sync-pages.mjs`）
-- `tests/`：Rust 核心交叉验证（`verify_rust_core.mjs`）与服务端端到端测试（`e2e_rust_server.mjs`）
-- `.github/workflows/`：GitHub Actions 云端自动构建工作流（Windows Rust 桌面端 + 未签名 iOS `.ipa`）
-- `backup/fittool-node-electron-v3.20.80-source-backup.zip`：旧版 Node.js / Electron 实现的**纯源码压缩归档备份**（不含 `node_modules/` 与 `dist/`，不参与构建与运行）
+- `tests/`：Rust WASM 核心交叉验证（`verify_rust_core.mjs`）
+- `.github/workflows/`：三端云端自动构建工作流（Windows 便携+安装版、Android APK、iOS IPA）
+- `backup/fittool-node-electron-v3.20.80-source-backup.zip`：旧版 Node.js / Electron 纯源码压缩备份（不参与构建与运行）
 
 ## 文档与下载
 
 - **全平台安装包下载**：[GitHub Releases](https://github.com/w411QWA/fittool/releases/latest)
-- **iOS 安装教程**：[IOS_INSTALL.md](./IOS_INSTALL.md)（Sideloadly / 爱思助手 / SideStore / TrollStore 巨魔 / 局域网 PWA 完整步骤与常见问题）
+- **iOS 安装教程**：[IOS_INSTALL.md](./IOS_INSTALL.md)（Sideloadly / 爱思助手 / SideStore / TrollStore 巨魔完整步骤与常见问题）
 - **项目开发交接文档**：[HANDOFF.md](./HANDOFF.md)
 
 ## 常用构建与验证命令
 
 ```bash
-# 1. 一键同步 PWA 页面并编译 Rust 桌面端 + 独立服务端 + 移动端 WASM
+# 1. 构建 Windows 便携版 + Windows 安装版 + 移动端 WASM
 node scripts/build-rust.mjs
 # 产物：
-#   fittool-rust/dist/PaceLab-3.20.80-Rust-Portable.exe
-#   fittool-rust/dist/PaceLab-3.20.80-Rust-Server.exe
+#   fittool-rust/dist/PaceLab-3.20.80-Windows-Portable.exe
+#   fittool-rust/dist/PaceLab-3.20.80-Windows-Setup.exe
 #   fittool-mobile/src/fittool_wasm.wasm
 
-# 2. 本地调试启动 Rust 本地服务端（访问 http://127.0.0.1:3000）
-cd fittool-rust && cargo run -p fittool-server
-
-# 3. Android 独立 APK（需本机配置 Rust wasm32 目标 + JDK 17 + Android SDK）
+# 2. 构建 Android 独立 APK（需 JDK 17 + Android SDK）
 cd fittool-mobile && npm install && npm run apk
 
-# 4. iOS 独立 IPA
+# 3. 构建 iOS 独立 IPA
 # 推送至 main 分支或在 GitHub Actions 手动触发 "Build iOS IPA (Unsigned)"
 
-# 5. 运行全套验证（Rust 单元测试 + WASM 核心交叉验证 + Server E2E）
+# 4. 运行全套验证（Rust 单元测试与内嵌服务端 E2E + WASM 交叉验证）
 cd fittool-rust && cargo test --workspace
-cd .. && node tests/verify_rust_core.mjs && node tests/e2e_rust_server.mjs
+cd .. && node tests/verify_rust_core.mjs
 ```

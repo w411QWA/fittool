@@ -1,7 +1,7 @@
-# FitTool iOS 版安装教程
+# 迹步 · PaceLab iOS 版安装教程
 
-> **安装包下载地址**：前往本仓库 [Releases 发布页](https://github.com/w411QWA/fittool/releases/latest) 下载最新的 `FitTool-x.x.x-iOS.ipa`（当前版本：`FitTool-3.20.80-iOS.ipa`）。  
-> **说明**：发布包为**未签名独立离线 IPA**（内置完整地图、FIT/TCX/GPX 生成引擎与 Keep / 咕咚直传能力，安装后无需电脑即可独立使用）。
+> **安装包下载地址**：前往本仓库 [Releases 发布页](https://github.com/w411QWA/fittool/releases/latest) 下载最新的 `PaceLab-x.x.x-iOS.ipa`（当前版本：`PaceLab-3.20.80-iOS.ipa`）。  
+> **说明**：发布包为**未签名独立离线 IPA**（内置完整地图、Rust WASM FIT 引擎与 Keep / 咕咚直传能力，安装后无需电脑即可独立使用）。
 
 ---
 
@@ -13,7 +13,6 @@
 | **方案 2：爱思助手** | Windows 用户，全中文界面，国内网络最省心 | 首次安装需要 | 免费 Apple ID 7 天（可一键续签） | ⭐⭐⭐⭐⭐ |
 | **方案 3：SideStore / AltStore** | 想以后直接在 iPhone 上免电脑续签 | 仅首次配置 | Wi-Fi 自动/一键续签 | ⭐⭐⭐⭐ |
 | **方案 4：TrollStore（巨魔）** | iOS 14.0 – 16.6.1 / 17.0 支持机型 | 不需要 | **永久免签，永不掉签** | ⭐⭐⭐⭐⭐ |
-| **备选：局域网 PWA 网页版** | 不想折腾签名，电脑和手机在同一 Wi-Fi | 需开电脑端 | **永不掉签，零配置** | ⭐⭐⭐⭐ |
 
 ---
 
@@ -66,16 +65,6 @@
 2. 在「文件」App 中长按或打开该 IPA → 点左下角 **分享** → 选择 **TrollStore**。
 3. 弹窗中点击 **Install**，2 秒即可完成安装。
 4. **无需信任证书、无需开启开发者模式、永久有效永不过期**。
-
----
-
-### 备选方案：免签名局域网 PWA（0 门槛、不掉签）
-
-如果不想折腾 IPA 签名，可以直接用桌面端附带的手机 PWA：
-1. 在电脑打开 Windows 版 **FitTool**，点击左侧 **手机扫码 / PWA**。
-2. 确保 iPhone 与电脑连接同一 Wi-Fi，用 iPhone **Safari 浏览器**扫描二维码打开画线界面。
-3. 点击 Safari 底部中间的 **分享图标（方框向上箭头）** → 选择 **添加到主屏幕**。
-4. 桌面即生成全屏 **FitTool** 图标，体验接近独立 App 且永不掉签。
 
 ---
 

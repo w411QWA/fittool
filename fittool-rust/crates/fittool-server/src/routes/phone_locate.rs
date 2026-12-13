@@ -286,20 +286,6 @@ async fn https_info(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn ios_pwa_qr(State(state): State<Arc<AppState>>) -> Response {
-    match ensure_https_server(state).await {
-        Ok((port, ips)) => {
-            let primary = &ips[0].ip;
-            let url = format!("https://{primary}:{port}/draw");
-            match render_qr_svg(&url) {
-                Ok(qr_svg) => Json(json!({ "ips": ips, "httpsPort": port, "url": url, "qrSvg": qr_svg })).into_response(),
-                Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
-            }
-        }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": format!("启动 iOS PWA 扫码服务失败: {e}") }))).into_response(),
-    }
-}
-
 async fn create_session(State(state): State<Arc<AppState>>) -> Response {
     let (port, ips) = match ensure_https_server(state.clone()).await {
         Ok(v) => v,
@@ -435,7 +421,6 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/p", get(page_phone_locate))
         .route("/api/phone-locate/https-info", get(https_info))
-        .route("/api/ios-pwa/qr", get(ios_pwa_qr))
         .route("/api/phone-locate/session", post(create_session))
         .route("/api/phone-locate/qr", get(render_qr))
         .route("/api/phone-locate/ping", post(ping_session))

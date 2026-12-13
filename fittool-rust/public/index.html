@@ -180,12 +180,6 @@
                   <button id="keepUploadBtn" type="button" style="flex:1">Keep 工具</button>
                   <button id="codoonUploadBtn" type="button" style="flex:1">咕咚工具</button>
                 </div>
-                <h3 style="margin-top:12px">移动端 / 苹果 PWA</h3>
-                <div class="set-group" style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button id="openIosPwaBtn" type="button" style="flex:1 1 100%;background:#0f172a">🍎 苹果 / 手机扫码全屏使用 (PWA)</button>
-                  <button id="openDrawBtn" type="button" style="flex:1">手机画线页</button>
-                  <button id="openMobileBtn" type="button" style="flex:1">手机综合页</button>
-                </div>
                 <div class="set-group" style="border-top:1px dashed rgba(148,163,184,.35);margin-top:8px;padding-top:8px">
                   <span class="set-label">左侧面板背景底图</span>
                   <input type="file" id="baseImgInput" accept="image/*" style="width:100%;font-size:11px" />
@@ -277,7 +271,7 @@
               </div>
               <div class="locate-actions">
                 <button id="getLocationBtn" type="button" title="主动扫描周边 Wi-Fi 并调用 Windows 高精度定位"><svg class="ft-ic ft-ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg><span>本机定位</span></button>
-                <button id="phoneLocateBtn" type="button" title="手机扫码回传 GPS 或在 iPhone 上用全屏 PWA"><svg class="ft-ic ft-ic-sm" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span>手机扫码 / PWA</span></button>
+                <button id="phoneLocateBtn" type="button" title="用手机扫码回传高精度 GPS 坐标给电脑地图"><svg class="ft-ic ft-ic-sm" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span>手机扫码定位</span></button>
               </div>
               <div id="locateDiag" class="locate-diag" style="display:none;margin-top:8px"></div>
             </div>
@@ -487,7 +481,7 @@
       <div id="map"></div>
     </div>
 
-    <!-- 手机扫码定位 & iPhone 全屏 PWA 弹窗 -->
+    <!-- 手机扫码定位弹窗 -->
     <div id="phoneLocateModal" class="pl-modal" style="display:none">
       <div class="pl-card">
         <div class="pl-head">
@@ -495,10 +489,6 @@
           <button id="plCloseBtn" type="button" class="pl-close" title="关闭">✕</button>
         </div>
         <div class="pl-body">
-          <div style="display:flex;gap:6px">
-            <button id="plModeGpsBtn" type="button" style="flex:1;font-size:12px;padding:6px">🛰 回传 GPS 给电脑</button>
-            <button id="plModePwaBtn" type="button" style="flex:1;font-size:12px;padding:6px;opacity:.75">🍎 iPhone 全屏 PWA</button>
-          </div>
           <div id="plDesc" class="pl-desc">
             让手机与电脑处于<b>同一 Wi-Fi</b>（或电脑连手机热点），用手机系统相机或浏览器扫码，即可借用手机硬件 GPS 将 1~5 米级坐标实时回传至电脑地图。
           </div>

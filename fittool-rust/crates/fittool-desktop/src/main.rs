@@ -78,26 +78,6 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
             url: parsed.to_string(),
             is_upload: true,
         },
-        "/draw" => SecondarySpec {
-            key: "draw".into(),
-            title: "迹步 · 手机画线预览".into(),
-            width: 440.0,
-            height: 840.0,
-            min_width: 375.0,
-            min_height: 640.0,
-            url: parsed.to_string(),
-            is_upload: false,
-        },
-        "/m.html" => SecondarySpec {
-            key: "mobile-keep".into(),
-            title: "Keep 移动工具 · 迹步".into(),
-            width: 440.0,
-            height: 840.0,
-            min_width: 375.0,
-            min_height: 640.0,
-            url: parsed.to_string(),
-            is_upload: true,
-        },
         "/phone-locate.html" => SecondarySpec {
             key: "phone-locate".into(),
             title: "手机定位协同 · 迹步".into(),
@@ -308,7 +288,7 @@ fn main() {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(3000);
-            match fittool_server::start_server("0.0.0.0", preferred).await {
+            match fittool_server::start_server("127.0.0.1", preferred).await {
                 Ok((port, handle)) => {
                     let _ = port_tx.send(port);
                     let _ = handle.await;

@@ -34,6 +34,4 @@ function syncMobileToPwa(srcName, dstName) {
   console.log(`[sync-pages] ${srcName} -> ${dstName} (${txt.length} bytes)`);
 }
 
-syncMobileToPwa("index.html", "draw.html");
-syncMobileToPwa("m.html", "m.html");
 syncMobileToPwa("codoon-upload.html", "codoon-upload.html");

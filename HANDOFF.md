@@ -13,8 +13,8 @@ FitTool（现名 **迹步 · PaceLab**）是一套完全离线/本地运行的�
 
 | 形态 | 源码目录 | 产物路径（`.gitignore` 已排除） | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows 原生桌面端（单文件便携）** | `fittool-rust/crates/fittool-desktop` | `fittool-rust/dist/PaceLab-3.20.80-Rust-Portable.exe` | Rust `tao` + `wry`（WebView2）+ 内嵌 Axum 服务（约 8 MB） |
-| **独立本地服务端 & 局域网 PWA** | `fittool-rust/crates/fittool-server` + `fittool-rust/public/` | `fittool-rust/dist/PaceLab-3.20.80-Rust-Server.exe` | Rust Axum + `rust-embed`，启动后手机扫码直连 `http://<局域网IP>:3000/draw` |
+| **Windows 安装版** | `fittool-rust/installer/pacelab.nsi` + `fittool-desktop` | `fittool-rust/dist/PaceLab-3.20.80-Windows-Setup.exe` | NSIS 中文安装向导（桌面/开始菜单快捷方式与卸载） |
+| **Windows 便携版** | `fittool-rust/crates/fittool-desktop` | `fittool-rust/dist/PaceLab-3.20.80-Windows-Portable.exe` | Rust `tao` + `wry`（WebView2）单文件绿色便携版 |
 | **Android 独立离线 App** | `fittool-mobile/` + `fittool-rust/crates/fittool-wasm` | `fittool-mobile/dist/PaceLab-3.20.80-Android.apk` | Capacitor 6 + Rust WASM 核心，无需电脑独立离线运行 |
 | **iOS 独立离线 App** | `fittool-mobile/ios/` + `fittool-rust/crates/fittool-wasm` | `fittool-mobile/dist/PaceLab-3.20.80-iOS.ipa` | Capacitor 6 + Rust WASM，未签名 IPA（GitHub Actions macOS 或本机 Xcode 构建） |
 
@@ -211,20 +211,17 @@ cd fittool-mobile && npm install && cd ..
 
 ### 6.2 本地调试运行
 ```bash
-# 启动 Rust 独立本地服务（浏览器访问 http://127.0.0.1:3000）
+# 直接启动 Rust 原生桌面端窗口
 cd fittool-rust
-cargo run -p fittool-server
-
-# 启动 Rust 原生桌面端窗口
 cargo run -p fittool-desktop
 ```
 
-### 6.3 打包 Windows Rust 桌面端 + 服务端 + WASM
+### 6.3 打包 Windows 便携版 + 安装版 + WASM
 ```bash
 node scripts/build-rust.mjs
 # 输出：
-#   fittool-rust/dist/PaceLab-3.20.80-Rust-Portable.exe
-#   fittool-rust/dist/PaceLab-3.20.80-Rust-Server.exe
+#   fittool-rust/dist/PaceLab-3.20.80-Windows-Portable.exe
+#   fittool-rust/dist/PaceLab-3.20.80-Windows-Setup.exe
 #   fittool-mobile/src/fittool_wasm.wasm
 ```
 
@@ -256,10 +253,10 @@ npm run apk
 ## 7. 交付前必跑验证清单
 
 ```bash
-# 1. Rust 工作区单元测试
+# 1. Rust 工作区单元测试与内嵌服务端 E2E
 cd fittool-rust && cargo test --workspace
 
-# 2. 重新编译 Rust 桌面端 / 服务端 / WASM 并同步 PWA 页面
+# 2. 重新编译 Windows 便携版 / 安装版 / WASM
 cd .. && node scripts/build-rust.mjs
 
 # 3. 打包移动端前端资源（验证 esbuild + WASM 集成）
@@ -267,9 +264,6 @@ cd fittool-mobile && npm run build:web && cd ..
 
 # 4. WASM 核心 5 项交叉验证（对比 @garmin/fitsdk 与 Keep/Codoon 协议）
 node tests/verify_rust_core.mjs
-
-# 5. Rust 本地服务端 6 项端到端测试
-node tests/e2e_rust_server.mjs
 ```
 
 ---
