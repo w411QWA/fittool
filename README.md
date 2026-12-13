@@ -6,6 +6,12 @@
 - `fittool-mobile/`：基于 Capacitor 6 的 Android / iOS 独立离线 App（内嵌 FIT 生成运行时、高德/天地图底图、Keep / 咕咚直传与方案 D 日/夜间模式）
 - `.github/workflows/build-ios-ipa.yml`：GitHub Actions macOS 云端自动打包未签名 iOS `.ipa` 工作流
 
+## 文档与下载
+
+- **全平台安装包下载**：[GitHub Releases](https://github.com/w411QWA/fittool/releases/latest)
+- **iOS 安装教程**：[IOS_INSTALL.md](./IOS_INSTALL.md)（Sideloadly / 爱思助手 / SideStore / TrollStore 巨魔 / 局域网 PWA 完整步骤与常见问题）
+- **项目开发交接文档**：[HANDOFF.md](./HANDOFF.md)
+
 ## 常用构建命令
 
 ```bash
