@@ -6,10 +6,11 @@
 <meta name="theme-color" content="#0f172a" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="FitTool" />
+<meta name="apple-mobile-web-app-title" content="迹步" />
+<link rel="icon" href="/icons/icon-192.png" />
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <link rel="manifest" href="/manifest.json" />
-<title>Fit Tool · 画路线</title>
+<title>迹步 · PaceLab</title>
 <link rel="stylesheet" href="/vendor/leaflet.css" />
 <style>
   :root {
@@ -684,7 +685,7 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">Fit Tool</div>
+  <div class="brand">迹步 · PaceLab</div>
   <div class="top-acts">
     <button id="topPick" class="top-btn white on" type="button">点选</button>
     <button id="topFree" class="top-btn white" type="button">手绘</button>
@@ -2243,7 +2244,7 @@
   function buildGpx(pdata, startDate) {
     var L = [];
     L.push('<?xml version="1.0" encoding="UTF-8"?>');
-    L.push('<gpx version="1.1" creator="FitTool" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">');
+    L.push('<gpx version="1.1" creator="PaceLab" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">');
     L.push('  <metadata><time>' + startDate.toISOString() + '</time></metadata>');
     L.push('  <trk><name>Run</name><trkseg>');
     (pdata.samples || []).forEach(function (s) {
@@ -3068,7 +3069,7 @@
         moveToWgs(pos.coords.latitude, pos.coords.longitude, 16, "当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）");
         msg("已定位到当前位置（±" + Math.round(pos.coords.accuracy || 0) + "m）", "ok");
       },
-      function () { msg("定位失败：请在手机权限中允许 FitTool 访问位置，并开启 GPS 定位服务", "bad"); },
+      function () { msg("定位失败：请在手机权限中允许 迹步 访问位置，并开启 GPS 定位服务", "bad"); },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };

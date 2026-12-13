@@ -1,6 +1,6 @@
 {
   "appId": "com.fittool.mobile",
-  "appName": "FitTool",
+  "appName": "迹步",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

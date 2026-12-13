@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const mobilePages = path.join(ROOT, "fittool-mobile", "src", "pages");
-const rewritePub = path.join(ROOT, "fittool-rewrite", "public");
+const rustPublic = path.join(ROOT, "fittool-rust", "public");
 
 const runtimeTag = '<script src="/js/mobile-runtime.js"></script>';
 const pwaShim = `<script>
@@ -22,7 +22,7 @@ const pwaShim = `<script>
 
 function syncMobileToPwa(srcName, dstName) {
   const srcPath = path.join(mobilePages, srcName);
-  const dstPath = path.join(rewritePub, dstName);
+  const dstPath = path.join(rustPublic, dstName);
   let txt = fs.readFileSync(srcPath, "utf8");
   if (!txt.includes(runtimeTag)) {
     throw new Error(`Missing mobile-runtime.js in ${srcName}`);

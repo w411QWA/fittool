@@ -31,6 +31,6 @@ if (res.status !== 0) {
 
 const srcApk = path.join(ANDROID_DIR, "app/build/outputs/apk/release/app-release.apk");
 fs.mkdirSync(DIST_DIR, { recursive: true });
-const outApk = path.join(DIST_DIR, "FitTool-3.20.80-Android.apk");
+const outApk = path.join(DIST_DIR, "PaceLab-3.20.80-Android.apk");
 fs.copyFileSync(srcApk, outApk);
 console.log(`[build-apk] Ready -> ${outApk} (${(fs.statSync(outApk).size / 1048576).toFixed(2)} MB)`);

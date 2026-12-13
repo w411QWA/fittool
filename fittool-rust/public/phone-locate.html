@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>Fit Tool · 手机高精度 GPS 定位回传</title>
+    <title>迹步 · 手机高精度 GPS 定位回传</title>
+    <link rel="icon" href="/icon.ico" />
     <style>
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
       body {
@@ -189,7 +190,7 @@
         }
 
         if (!sid) {
-          setStatus("err", "缺少定位会话参数", "请回到电脑端 Fit Tool，点击「手机扫码定位」重新扫码打开。");
+          setStatus("err", "缺少定位会话参数", "请回到电脑端 迹步 · PaceLab，点击「手机扫码定位」重新扫码打开。");
           actionBtn.disabled = true;
           return;
         }

@@ -8,6 +8,7 @@ on:
       - 'fittool-mobile/**'
       - 'fittool-rust/crates/fittool-core/**'
       - 'fittool-rust/crates/fittool-wasm/**'
+      - 'fittool-rust/public/vendor/**'
       - '.github/workflows/build-ios-ipa.yml'
 
 jobs:
@@ -71,11 +72,11 @@ jobs:
           mkdir -p build/Payload
           cp -R build/FitTool.xcarchive/Products/Applications/App.app build/Payload/
           cd build
-          zip -qry FitTool-3.20.80-iOS.ipa Payload
-          ls -lh FitTool-3.20.80-iOS.ipa
+          zip -qry PaceLab-3.20.80-iOS.ipa Payload
+          ls -lh PaceLab-3.20.80-iOS.ipa
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FitTool-3.20.80-iOS-IPA
-          path: ${{ steps.dirs.outputs.mobile_dir }}/ios/App/build/FitTool-3.20.80-iOS.ipa
+          name: PaceLab-3.20.80-iOS-IPA
+          path: ${{ steps.dirs.outputs.mobile_dir }}/ios/App/build/PaceLab-3.20.80-iOS.ipa

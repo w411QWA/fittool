@@ -22,7 +22,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 
 #[derive(Embed)]
-#[folder = "../../../fittool-rewrite/public"]
+#[folder = "../../public"]
 struct PublicAssets;
 
 pub struct AppState {

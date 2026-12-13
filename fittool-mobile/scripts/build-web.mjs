@@ -8,8 +8,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MOBILE_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(MOBILE_ROOT, "..");
-const REWRITE_ROOT = path.join(REPO_ROOT, "fittool-rewrite");
 const RUST_ROOT = path.join(REPO_ROOT, "fittool-rust");
+const RUST_PUBLIC = path.join(RUST_ROOT, "public");
 const PAGES_DIR = path.join(MOBILE_ROOT, "src", "pages");
 const WWW_DIR = path.join(MOBILE_ROOT, "www");
 const WASM_DST = path.join(MOBILE_ROOT, "src", "fittool_wasm.wasm");
@@ -83,7 +83,7 @@ async function main() {
   fs.mkdirSync(WWW_DIR, { recursive: true });
 
   await bundleRuntime();
-  copyDirSync(path.join(REWRITE_ROOT, "public/vendor"), path.join(WWW_DIR, "vendor"));
+  copyDirSync(path.join(RUST_PUBLIC, "vendor"), path.join(WWW_DIR, "vendor"));
   copyDirSync(PAGES_DIR, WWW_DIR);
 
   const wasmKb = (fs.statSync(WASM_DST).size / 1024).toFixed(1);

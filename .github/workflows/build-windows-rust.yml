@@ -1,0 +1,42 @@
+name: Build Windows Rust Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'fittool-rust/**'
+      - 'fittool-mobile/src/pages/**'
+      - 'scripts/sync-pages.mjs'
+      - 'scripts/build-rust.mjs'
+      - '.github/workflows/build-windows-rust.yml'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Sync PWA pages & build Rust desktop + server
+        run: node scripts/build-rust.mjs --no-wasm
+
+      - name: Run Rust workspace unit tests
+        working-directory: fittool-rust
+        run: cargo test --workspace
+
+      - name: Upload Windows Rust artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaceLab-3.20.80-Windows-Rust
+          path: |
+            fittool-rust/dist/PaceLab-3.20.80-Rust-Portable.exe
+            fittool-rust/dist/PaceLab-3.20.80-Rust-Server.exe

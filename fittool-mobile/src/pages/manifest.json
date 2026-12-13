@@ -1,12 +1,12 @@
 {
-  "name": "FitTool",
-  "short_name": "FitTool",
+  "name": "迹步 · PaceLab",
+  "short_name": "迹步",
   "description": "跑步轨迹绘制、Garmin FIT 生成与 Keep / 咕咚上传工具",
   "start_url": "/index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#f2faf8",
+  "theme_color": "#f2faf8",
   "icons": [
     {
       "src": "/icons/icon-192.png",

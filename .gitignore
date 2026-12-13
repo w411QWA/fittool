@@ -14,10 +14,10 @@ Thumbs.db
 *.blockmap
 *.dmg
 *.zip
+!backup/*.zip
 
-# Desktop runtime data
-fittool-rewrite/keep-templates/*
-!fittool-rewrite/keep-templates/.gitkeep
+# WebView2 runtime profiles
+*.WebView2/
 
 # Android build caches & signing keystore
 fittool-mobile/android/.gradle/

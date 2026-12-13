@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 
 const { Decoder, Stream } = await import(
-  "file:///" + path.join(ROOT, "fittool-rewrite/node_modules/@garmin/fitsdk/src/index.js").replace(/\\/g, "/")
+  "file:///" + path.join(ROOT, "fittool-mobile/node_modules/@garmin/fitsdk/src/index.js").replace(/\\/g, "/")
 );
 
 const PORT = 3891;

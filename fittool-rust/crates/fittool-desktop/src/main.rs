@@ -12,7 +12,7 @@ use tray_icon::{Icon as TrayIconImg, MouseButton, MouseButtonState, TrayIcon, Tr
 use url::Url;
 use wry::{WebView, WebViewBuilder};
 
-const EMBEDDED_ICO: &[u8] = include_bytes!("../../../../fittool-rewrite/public/icon.ico");
+const EMBEDDED_ICO: &[u8] = include_bytes!("../../../public/icon.ico");
 
 #[derive(Debug, Clone)]
 enum UserEvent {
@@ -60,7 +60,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
     let spec = match pathname.as_str() {
         "/keep-upload.html" => SecondarySpec {
             key: "keep-upload".into(),
-            title: "Keep 上传工具 · FitTool".into(),
+            title: "Keep 上传工具 · 迹步".into(),
             width: 1080.0,
             height: 740.0,
             min_width: 820.0,
@@ -70,7 +70,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
         },
         "/codoon-upload.html" => SecondarySpec {
             key: "codoon-upload".into(),
-            title: "咕咚上传工具 · FitTool".into(),
+            title: "咕咚上传工具 · 迹步".into(),
             width: 1080.0,
             height: 740.0,
             min_width: 820.0,
@@ -80,7 +80,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
         },
         "/draw" => SecondarySpec {
             key: "draw".into(),
-            title: "FitTool 手机画线预览".into(),
+            title: "迹步 · 手机画线预览".into(),
             width: 440.0,
             height: 840.0,
             min_width: 375.0,
@@ -90,7 +90,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
         },
         "/m.html" => SecondarySpec {
             key: "mobile-keep".into(),
-            title: "Keep 移动工具 · FitTool".into(),
+            title: "Keep 移动工具 · 迹步".into(),
             width: 440.0,
             height: 840.0,
             min_width: 375.0,
@@ -100,7 +100,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
         },
         "/phone-locate.html" => SecondarySpec {
             key: "phone-locate".into(),
-            title: "手机定位协同 · FitTool".into(),
+            title: "手机定位协同 · 迹步".into(),
             width: 440.0,
             height: 760.0,
             min_width: 360.0,
@@ -110,7 +110,7 @@ fn classify_url(raw_url: &str, server_port: u16) -> RouteTarget {
         },
         _ => SecondarySpec {
             key: pathname,
-            title: "FitTool".into(),
+            title: "迹步 · PaceLab".into(),
             width: 1020.0,
             height: 720.0,
             min_width: 720.0,
@@ -138,6 +138,18 @@ fn make_tray_icon_img() -> Option<TrayIconImg> {
     TrayIconImg::from_rgba(rgba, w, h).ok()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::load_icon_rgba;
+
+    #[test]
+    fn embedded_ico_decodes_cleanly() {
+        let (rgba, w, h) = load_icon_rgba().expect("embedded icon.ico must decode");
+        assert!(w >= 16 && h >= 16);
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn acquire_single_instance_or_focus() -> Option<isize> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -155,7 +167,7 @@ fn acquire_single_instance_or_focus() -> Option<isize> {
             return None;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let title: Vec<u16> = "Fit Tool\0".encode_utf16().collect();
+            let title: Vec<u16> = "迹步 · PaceLab\0".encode_utf16().collect();
             let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
             if !hwnd.is_null() {
                 ShowWindow(hwnd, SW_RESTORE);
@@ -194,7 +206,7 @@ fn build_webview(
             let fname = dest
                 .file_name()
                 .map(|f| f.to_os_string())
-                .unwrap_or_else(|| "FitTool-export.fit".into());
+                .unwrap_or_else(|| "PaceLab-export.fit".into());
             *dest = downloads_dir.join(fname);
             true
         })
@@ -211,8 +223,8 @@ struct ManagedWindow {
 
 fn create_tray(proxy: EventLoopProxy<UserEvent>) -> Option<TrayIcon> {
     let menu = Menu::new();
-    let show_item = MenuItem::new("显示 FitTool", true, None);
-    let quit_item = MenuItem::new("彻底退出 FitTool", true, None);
+    let show_item = MenuItem::new("显示 迹步 · PaceLab", true, None);
+    let quit_item = MenuItem::new("彻底退出 迹步 · PaceLab", true, None);
     let show_id = show_item.id().clone();
     let quit_id = quit_item.id().clone();
     let _ = menu.append(&show_item);
@@ -221,7 +233,7 @@ fn create_tray(proxy: EventLoopProxy<UserEvent>) -> Option<TrayIcon> {
     let icon = make_tray_icon_img()?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("FitTool：上传工具仍在后台运行")
+        .with_tooltip("迹步 · PaceLab：上传工具仍在后台运行")
         .with_icon(icon)
         .build()
         .ok()?;
@@ -319,7 +331,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut main_wb = WindowBuilder::new()
-        .with_title("Fit Tool")
+        .with_title("迹步 · PaceLab")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(1000.0, 640.0));
     if let Some(ic) = make_tao_icon() {
