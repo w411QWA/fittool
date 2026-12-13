@@ -6,7 +6,8 @@ on:
     branches: [ main, master ]
     paths:
       - 'fittool-mobile/**'
-      - 'fittool-rewrite/src/**'
+      - 'fittool-rust/crates/fittool-core/**'
+      - 'fittool-rust/crates/fittool-wasm/**'
       - '.github/workflows/build-ios-ipa.yml'
 
 jobs:
@@ -30,14 +31,18 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Setup Rust wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Build Rust WASM core
+        working-directory: fittool-rust
+        run: cargo build -p fittool-wasm --target wasm32-unknown-unknown --release
+
       - name: Install dependencies & sync Capacitor iOS
         working-directory: ${{ steps.dirs.outputs.mobile_dir }}
         run: |
           npm install
-          if [ -d "../fittool-rewrite/src" ]; then
-            (cd ../fittool-rewrite && npm install --omit=dev --ignore-scripts)
-            npm run build:web
-          fi
+          npm run build:web
           npx cap sync ios
 
       - name: Install CocoaPods

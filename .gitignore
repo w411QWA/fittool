@@ -34,3 +34,7 @@ fittool-mobile/ios/App/Pods/
 fittool-mobile/ios/App/build/
 fittool-mobile/ios/DerivedData/
 *.xcarchive
+
+# Rust build artifacts & generated WASM binary
+fittool-rust/target/
+fittool-mobile/src/fittool_wasm.wasm

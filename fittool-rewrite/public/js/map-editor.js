@@ -84,9 +84,17 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
     return idxs;
   }
 
+  let cachedShownZoom = -1;
+  let cachedShownPts = null;
+
   function shownLatLngs() {
     const n = routePoints.length;
     if (n < 3 || isRightDragging || isDrawingLeft) return routePoints;
+
+    const zoom = map.getZoom();
+    if (cachedShownPts && cachedShownZoom === zoom) {
+      return cachedShownPts;
+    }
 
     let src = routePoints;
     if (n > 1200) {
@@ -158,6 +166,8 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
     }
 
     out.push(isClosed ? { lat: out[0].lat, lng: out[0].lng } : base[m - 1]);
+    cachedShownZoom = zoom;
+    cachedShownPts = out;
     return out;
   }
 
@@ -175,13 +185,13 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
     }
   }
 
-  function renderLapPreviews() {
+  function renderLapPreviews(shownOverride = null) {
     removeLapPreviews();
     if (!routePoints || routePoints.length < 3) return;
     const laps = readLapCount();
     if (laps <= 1) return;
 
-    const shown = shownLatLngs();
+    const shown = shownOverride || shownLatLngs();
     const totalCeil = Math.ceil(laps - 1e-9);
     const step = Math.min(1.5, 1.2 / Math.max(1, totalCeil - 1));
     const color = routeColor || "#ff5722";
@@ -207,6 +217,7 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
   }
 
   function syncRouteLines() {
+    cachedShownPts = null;
     if (routePoints.length < 2) {
       removeRouteLines();
       removeLapPreviews();
@@ -246,15 +257,15 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
       lineDash.setLatLngs(shown);
       lineDash.setStyle({ color });
     }
-    renderLapPreviews();
+    renderLapPreviews(shown);
   }
 
-  function renderRouteArrows() {
+  function renderRouteArrows(shownOverride = null) {
     if (routeArrowLayer) {
       map.removeLayer(routeArrowLayer);
       routeArrowLayer = null;
     }
-    const shown = shownLatLngs();
+    const shown = shownOverride || shownLatLngs();
     if (shown.length < 3) return;
 
     const cum = [0];
@@ -691,9 +702,6 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
     }
 
     updateDrawStatus();
-    renderVtx();
-    renderRouteArrows();
-    renderShapeHandle();
     syncShapeTuneBar();
 
     if (!silent) {
@@ -761,6 +769,7 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
       shapeState: shapeState ? { ...shapeState, center: { ...shapeState.center } } : null,
     };
     routePoints = [];
+    cachedShownPts = null;
     segmentStartIndex = [0];
     lastDragPoint = null;
     isRightDragging = false;

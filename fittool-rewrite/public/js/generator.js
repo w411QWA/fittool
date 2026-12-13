@@ -566,8 +566,17 @@ export function initGenerator(ctx) {
       previewTimer = null;
     }
     const startWall = performance.now();
+    let idx = 1;
 
     const tick = (now) => {
+      if (!editor.getPoints().length) {
+        previewTimer = null;
+        if (previewMarker) {
+          map.removeLayer(previewMarker);
+          previewMarker = null;
+        }
+        return;
+      }
       const elapsed = (now - startWall) / 1000;
       if (elapsed >= playSec) {
         const last = samples[n - 1];
@@ -579,7 +588,6 @@ export function initGenerator(ctx) {
         return;
       }
       const simT = (elapsed / playSec) * totalSec;
-      let idx = 1;
       while (idx < n - 1 && samples[idx].timeSec < simT) idx++;
       const a = samples[idx - 1];
       const b = samples[idx];
@@ -840,6 +848,9 @@ export function initGenerator(ctx) {
           totalAscent: hdrNum("X-Ascent"),
           avgPower: hdrNum("X-Avg-Power"),
           calories: hdrNum("X-Calories"),
+          includeHr: extra.includeHr,
+          includeAscent: extra.includeAscent,
+          includePower: extra.includePower,
         };
         if (Number.isFinite(summary.totalDistanceMeters)) lastRealData = summary;
 

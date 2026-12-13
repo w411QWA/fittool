@@ -281,6 +281,6 @@ export function dateToLocalInputValue(date) {
 }
 
 export function lapsText(n) {
-  const snapped = Math.round((Number(n) || 0) * 2) / 2;
+  const snapped = Math.round((Number(n) || 0) * 10) / 10;
   return Number.isInteger(snapped) ? String(snapped) : snapped.toFixed(1);
 }

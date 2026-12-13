@@ -1,58 +1,67 @@
-import { Buffer } from "./shims/buffer-shim.js";
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { simulateRun } from "../../fittool-rewrite/src/fit/simulator.js";
-import { encodeFitBuffer } from "../../fittool-rewrite/src/fit/encoder.js";
-import {
-  KeepTool,
-  tokenClaims,
-  templateDir,
-  saveTemplateFile,
-  listTemplates,
-  loadTemplate,
-  fitToActivity,
-  buildPayload,
-  unzipBuffer,
-} from "../../fittool-rewrite/src/integrations/keep.js";
-import {
-  login as codoonLogin,
-  refreshToken as codoonRefreshToken,
-  readAuth as codoonReadAuth,
-  writeAuth as codoonWriteAuth,
-  uploadOne as codoonUploadOne,
-} from "../../fittool-rewrite/src/integrations/codoon.js";
-
-globalThis.Buffer = Buffer;
+import { callRust } from "./wasm-bridge.js";
 
 const FitToolNative = registerPlugin("FitToolNative");
 const IS_NATIVE = Capacitor.isNativePlatform();
 const PLATFORM = Capacitor.getPlatform();
-const APP_VERSION = PLATFORM === "ios" ? "3.20.80-ios" : PLATFORM === "android" ? "3.20.80-android" : "3.20.80-pwa";
-const KEEP_LOGIN_NAME = "13800138000";
-const KEEP_TEMPLATE_ROOT = "/data/keep-templates";
-const CODOON_AUTH_PATH = "/data/codoon-auth.json";
+const APP_VERSION =
+  PLATFORM === "ios"
+    ? "3.20.80-ios-rust"
+    : PLATFORM === "android"
+      ? "3.20.80-android-rust"
+      : "3.20.80-pwa-rust";
+
+const KEEP_BASE_URL = "https://api.gotokeep.com";
+const KEEP_ENCRYPT_VERSION = "20240725.2";
+const CODOON_HOST = "https://api.codoon.com";
+const KEEP_TPL_STORE_KEY = "ft_keep_templates_v1";
+const CODOON_AUTH_STORE_KEY = "ft_codoon_auth_v2";
 const RECENT_FITS_KEY = "ft_recent_generated_fits_v1";
 
 const rawFetch = globalThis.fetch.bind(globalThis);
+const UPLOAD_JOBS = new Map();
+const SMS_SENT_AT = new Map();
+let smsCooldownUntil = 0;
 
-function bufferToBase64(data) {
-  if (data instanceof Buffer) return data.toString("base64");
-  if (data instanceof Uint8Array) return Buffer.from(data).toString("base64");
-  if (data instanceof ArrayBuffer) return Buffer.from(new Uint8Array(data)).toString("base64");
-  if (typeof data === "string") return Buffer.from(data, "utf8").toString("base64");
+// ---------- Base64 helpers (no Node Buffer polyfill needed) ----------
+function bytesToBase64(u8) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64) {
+  if (!b64) return new Uint8Array(0);
+  const clean = String(b64).replace(/^data:[^,]*,/, "").trim();
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bodyToBase64(body) {
+  if (body instanceof Uint8Array) return bytesToBase64(body);
+  if (body instanceof ArrayBuffer) return bytesToBase64(new Uint8Array(body));
+  if (typeof body === "string") return bytesToBase64(new TextEncoder().encode(body));
   return "";
 }
 
-function base64ToUint8(b64) {
-  if (!b64) return new Uint8Array(0);
-  const buf = Buffer.from(String(b64), "base64");
-  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-}
-
-// ---------- External HTTP via Android NativeBridge (zero CORS, real User-Agent/Date/Referer) ----------
+// ---------- External HTTP via NativeBridge (zero CORS, real headers, timeout) ----------
 async function externalFetch(input, init = {}) {
   const url = typeof input === "string" ? input : input && input.url ? input.url : String(input);
+  const timeoutMs = Number(init.timeoutMs) || 25000;
+
   if (!IS_NATIVE) {
-    return rawFetch(input, init);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      return await rawFetch(input, { ...init, signal: ac.signal });
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   const method = String((init && init.method) || "GET").toUpperCase();
@@ -73,7 +82,7 @@ async function externalFetch(input, init = {}) {
 
   let bodyBase64 = "";
   if (init && init.body !== undefined && init.body !== null) {
-    bodyBase64 = bufferToBase64(init.body);
+    bodyBase64 = bodyToBase64(init.body);
   }
 
   const res = await FitToolNative.httpRequest({
@@ -81,12 +90,13 @@ async function externalFetch(input, init = {}) {
     method,
     headers,
     bodyBase64,
-    timeoutMs: 25000,
+    timeoutMs,
   });
 
   const status = Number(res.status) || 200;
-  const respBytes = base64ToUint8(res.bodyBase64 || "");
+  const respBytes = base64ToBytes(res.bodyBase64 || "");
   const respHeaders = new Headers(res.headers || {});
+  const textDec = new TextDecoder();
 
   return {
     ok: status >= 200 && status < 300,
@@ -95,21 +105,22 @@ async function externalFetch(input, init = {}) {
     headers: respHeaders,
     url: res.url || url,
     async text() {
-      return Buffer.from(respBytes).toString("utf8");
+      return textDec.decode(respBytes);
     },
     async json() {
-      return JSON.parse(Buffer.from(respBytes).toString("utf8"));
+      return JSON.parse(textDec.decode(respBytes));
     },
     async arrayBuffer() {
       return respBytes.buffer.slice(respBytes.byteOffset, respBytes.byteOffset + respBytes.byteLength);
     },
     async blob() {
-      return new Blob([respBytes], { type: respHeaders.get("content-type") || "application/octet-stream" });
+      return new Blob([respBytes], {
+        type: respHeaders.get("content-type") || "application/octet-stream",
+      });
     },
   };
 }
 
-// ---------- Helpers ----------
 function jsonResponse(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
     status,
@@ -129,11 +140,13 @@ async function readJsonBody(init) {
   return {};
 }
 
-function rememberGeneratedFit(fileName, fitBuffer) {
+function rememberGeneratedFit(fileName, fitBase64) {
   try {
-    const b64 = Buffer.from(fitBuffer).toString("base64");
     const list = JSON.parse(localStorage.getItem(RECENT_FITS_KEY) || "[]");
-    const next = [{ name: fileName, data: b64, time: Date.now() }, ...list.filter((x) => x.name !== fileName)].slice(0, 3);
+    const next = [
+      { name: fileName, data: fitBase64, time: Date.now() },
+      ...list.filter((x) => x.name !== fileName),
+    ].slice(0, 3);
     localStorage.setItem(RECENT_FITS_KEY, JSON.stringify(next));
   } catch {
     // ignore storage limits
@@ -149,58 +162,342 @@ export function getRecentGeneratedFits() {
   }
 }
 
-// ---------- Keep API Handlers ----------
-function createKeepClient(rawToken) {
-  const token = String(rawToken || "").replace(/^Bearer\s+/, "");
-  let uid;
+function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/[^\d]/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) return digits;
+  if (digits.length > 11 && digits.startsWith("86")) return digits.slice(2);
+  return String(raw || "").trim();
+}
+
+function updateUploadJob(jobId, patch) {
+  if (!jobId) return;
+  const prev = UPLOAD_JOBS.get(jobId) || { total: 0, done: 0, name: "", updatedAt: Date.now() };
+  UPLOAD_JOBS.set(jobId, { ...prev, ...patch, updatedAt: Date.now() });
+}
+
+// ---------- Keep Client (Crypto/Payload via Rust WASM, HTTP via NativeBridge) ----------
+class WasmKeepClient {
+  constructor(identity, token = "", uid = "") {
+    this.identity = identity;
+    this.token = String(token || "").replace(/^Bearer\s+/i, "").trim();
+    this.uid = uid;
+    this.deviceId = "";
+  }
+
+  async init() {
+    const { deviceId } = await callRust("keep_device_id", { identity: this.identity });
+    this.deviceId = deviceId;
+    if (this.token && !this.uid) {
+      const claims = await callRust("keep_token_claims", { token: this.token });
+      this.uid = claims.uid;
+    }
+    return this;
+  }
+
+  async request(method, endpoint, { params, body, encrypted = false, authenticated = true } = {}) {
+    if (!this.deviceId) await this.init();
+    const headers = {
+      "User-Agent": "Keep/9.1.80 (RunningHelper Desktop)",
+      "x-version-name": "9.1.80",
+      "x-version-code": "50178",
+      "x-os": "Android",
+      "x-app-platform": "keepapp",
+      "x-locale": "zh-Hans-CN",
+      "x-keep-timezone": "Asia/Shanghai",
+      "x-is-guest": "N",
+      "x-encrypt-code": KEEP_ENCRYPT_VERSION,
+      "x-device-id": this.deviceId,
+      "x-timestamp": String(Date.now()),
+    };
+
+    if (authenticated) {
+      if (!this.token) throw new Error("请先登录 Keep");
+      const claims = await callRust("keep_token_claims", { token: this.token });
+      const exp = Number(claims.exp || 0);
+      if (!exp || exp <= Date.now() / 1000) {
+        throw new Error("Keep 会话已过期，请重新登录");
+      }
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    const url = new URL(endpoint, KEEP_BASE_URL);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+      }
+    }
+    const urlStr = url.toString();
+
+    let payloadStr = undefined;
+    if (body !== undefined && body !== null) {
+      let jsonStr = JSON.stringify(body);
+      if (encrypted) {
+        const enc = await callRust("keep_enigma_encrypt", {
+          token: this.token,
+          plaintext: jsonStr,
+          url: urlStr,
+        });
+        jsonStr = enc.bodyJson;
+        headers["x-encrypt-code"] = KEEP_ENCRYPT_VERSION;
+        headers["x-sign"] = enc.sign;
+      } else if (method.toUpperCase() === "POST") {
+        const { sign } = await callRust("keep_legacy_sign", { url: urlStr, body: jsonStr });
+        headers.sign = sign;
+      }
+      payloadStr = jsonStr;
+      headers["Content-Type"] = "application/json; charset=UTF-8";
+    }
+
+    let resp;
+    try {
+      resp = await externalFetch(urlStr, {
+        method,
+        headers,
+        body: payloadStr,
+        timeoutMs: 30000,
+      });
+    } catch {
+      throw new Error("无法连接 Keep，请检查网络");
+    }
+
+    const text = await resp.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(`Keep 返回了非 JSON 响应（HTTP ${resp.status}）`);
+    }
+
+    const errCode = String(json.errorCode ?? "");
+    const msg = String(json.text || json.message || "Keep 未接受本次请求").slice(0, 240);
+    if (resp.status === 401 || errCode === "100010" || errCode === "100020") throw new Error(msg);
+    if (resp.status === 429) throw new Error("Keep 限制了请求频率，请稍后再试");
+    if (resp.status >= 500) throw new Error("Keep 服务暂时异常，请先核验结果；程序不会自动重发");
+    if (endpoint === "/account/v3/login/sms" && errCode === "100008") {
+      throw new Error(`Keep 拒绝了本次验证码登录（100008）：${msg}`);
+    }
+    if (resp.status < 200 || resp.status >= 300 || json.ok !== true) {
+      throw new Error(msg);
+    }
+
+    if (json.enkzip) {
+      const { plaintext } = await callRust("keep_enigma_decrypt", {
+        token: this.token,
+        envelope: json.enkzip,
+      });
+      json.data = JSON.parse(plaintext);
+    } else if (typeof json.data === "string" && json.data) {
+      const { plaintext } = await callRust("keep_cbc_decrypt", { data: json.data });
+      json.data = JSON.parse(plaintext);
+    }
+    return json;
+  }
+
+  async getRecordsRaw() {
+    return this.request("GET", "/pd/v3/stats/detail", {
+      params: { dateUnit: "all", type: "running", lastDate: 0 },
+    });
+  }
+
+  async adoptLogin(resp) {
+    const token = resp?.data?.token;
+    if (!token) throw new Error("Keep 登录未返回 Token");
+    const claims = await callRust("keep_token_claims", { token });
+    this.token = token;
+    this.uid = claims.uid;
+    await this.getRecordsRaw();
+    const profile = await this.request("GET", `/account/v2/userBriefInfo/${this.uid}`);
+    if (!profile.data || profile.data.id !== this.uid) {
+      throw new Error("Keep 查询返回的用户身份不一致");
+    }
+    return { token, uid: this.uid };
+  }
+
+  async fetchImportRecords() {
+    const resp = await this.getRecordsRaw();
+    const out = [];
+    for (const g of resp?.data?.records || []) {
+      for (const log of g?.logs || []) {
+        if (!log || log.type !== "stats" || !log.stats) continue;
+        const stats = log.stats;
+        if (!("startTime" in stats) || !("distance" in stats)) continue;
+        const d = new Date(stats.startTime);
+        const dateStr =
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ` +
+          `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+        const vendor = stats.vendor || {};
+        const model = vendor.deviceModel || "";
+        const source = vendor.source || "";
+        if (source === "thirdParty" || model.includes("DataImport") || model.includes("文件导入")) {
+          out.push({
+            id: stats.id,
+            date: dateStr,
+            distance: `${(stats.distance / 1000).toFixed(2)}公里`,
+            nameSuffix: stats.nameSuffix || "",
+            vendor: model,
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  async fetchServerStarts() {
+    const resp = await this.getRecordsRaw();
+    const list = [];
+    for (const g of resp?.data?.records || []) {
+      for (const log of g?.logs || []) {
+        const st = log?.stats?.startTime;
+        if (st) list.push(Number(st));
+      }
+    }
+    return list;
+  }
+
+  async convertRecord(logId, shiftSeconds = 30) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(logId))) {
+      throw new Error("请输入有效的 Keep 记录 ID（logId）");
+    }
+    const resp = await this.request("GET", `/pd/v3/runninglog/${logId}`);
+    const data = resp.data;
+    const shiftMs = shiftSeconds * 1000;
+    data.startTime -= shiftMs;
+    data.endTime -= shiftMs;
+    data.vendor = {
+      source: "keep",
+      manufacturer: "keep",
+      genre: "App",
+      deviceModel: "Keep App",
+      vendorRecordId: null,
+    };
+    for (const k of ["user", "id", "shareImg", "region"]) delete data[k];
+    return data;
+  }
+
+  async uploadPayload(payload) {
+    const resp = await this.request("POST", "/pd/v5/sportlog", {
+      body: payload,
+      encrypted: true,
+    });
+    return Boolean(resp.ok);
+  }
+}
+
+async function createKeepClientFromToken(rawToken) {
+  const tok = String(rawToken || "").replace(/^Bearer\s+/i, "").trim();
+  let claims;
   try {
-    uid = tokenClaims(token)._id;
+    claims = await callRust("keep_token_claims", { token: tok });
   } catch {
     throw new Error("Keep 会话无效，请粘贴正确的 JWT Token（可在「账号」页登录获取）");
   }
-  return new KeepTool(KEEP_LOGIN_NAME, {
-    expectedUid: uid,
-    sessionData: { provider: "keep", uid, token },
-  });
+  return new WasmKeepClient(claims.uid, tok, claims.uid).init();
 }
 
-async function handleKeepApi(subPath, body) {
+function readAllTemplates() {
   try {
+    return JSON.parse(localStorage.getItem(KEEP_TPL_STORE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeAllTemplates(obj) {
+  try {
+    localStorage.setItem(KEEP_TPL_STORE_KEY, JSON.stringify(obj));
+  } catch {
+    // ignore quota
+  }
+}
+
+async function handleKeepApi(subPath, searchParams, body) {
+  try {
+    if (subPath === "/upload_progress") {
+      const jobId = String(searchParams.get("jobId") || "").trim();
+      if (!jobId || !UPLOAD_JOBS.has(jobId)) return jsonResponse({ ok: false });
+      const st = UPLOAD_JOBS.get(jobId);
+      return jsonResponse({
+        ok: true,
+        total: st.total,
+        done: st.done,
+        name: st.name || "",
+        phase: st.phase || "",
+      });
+    }
+
     if (subPath === "/login_pwd") {
-      const { phone, password } = body;
+      const phone = String(body.phone || "").trim();
+      const password = String(body.password || "");
       if (!phone || !password) return jsonResponse({ ok: false, msg: "请输入手机号和密码" });
-      const client = new KeepTool(String(phone).trim(), {});
-      await client.login(String(password));
-      const session = client.exportSession;
-      client.close();
+      const client = await new WasmKeepClient(phone).init();
+      const payload = phone.includes("@")
+        ? { email: phone, password }
+        : {
+            mobile: normalizePhone(phone),
+            countryCode: "86",
+            password,
+            androidId: client.deviceId,
+            oaid: "",
+          };
+      const encBody = await callRust("keep_login_body", payload);
+      const resp = await client.request("POST", "/account/v4/login/password", {
+        body: encBody,
+        authenticated: false,
+      });
+      const session = await client.adoptLogin(resp);
       return jsonResponse({ ok: true, token: session.token, uid: session.uid });
     }
 
     if (subPath === "/send_sms") {
-      const { phone } = body;
+      const phone = String(body.phone || "").trim();
       if (!phone) return jsonResponse({ ok: false, msg: "请输入手机号" });
-      const client = new KeepTool(String(phone).trim(), {});
-      await client.sendSms(String(phone).trim());
-      client.close();
+      if (Date.now() < smsCooldownUntil) {
+        return jsonResponse({ ok: false, msg: "请等待 60 秒后再请求 Keep 验证码" });
+      }
+      smsCooldownUntil = Date.now() + 60000;
+      const normalized = normalizePhone(phone);
+      const client = await new WasmKeepClient(phone).init();
+      const encBody = await callRust("keep_login_body", {
+        countryCode: "86",
+        mobile: normalized,
+        countryName: "CHN",
+        time: String(Date.now()),
+        type: "registerLogin",
+      });
+      await client.request("POST", "/account/v2/sms", { body: encBody, authenticated: false });
+      SMS_SENT_AT.set(normalized, Date.now());
       return jsonResponse({ ok: true });
     }
 
     if (subPath === "/login_sms") {
-      const { phone, code } = body;
+      const phone = String(body.phone || "").trim();
+      const code = String(body.code || "").trim();
       if (!phone || !code) return jsonResponse({ ok: false, msg: "请输入手机号和验证码" });
-      const client = new KeepTool(String(phone).trim(), {});
-      await client.verifySms(String(phone).trim(), String(code).trim());
-      const session = client.exportSession;
-      client.close();
+      const normalized = normalizePhone(phone);
+      const sentAt = SMS_SENT_AT.get(normalized);
+      if (!sentAt || Date.now() - sentAt > 600000) {
+        return jsonResponse({ ok: false, msg: "请先获取验证码（该手机号需先在当前窗口点「发送验证码」）" });
+      }
+      const client = await new WasmKeepClient(phone).init();
+      const resp = await client.request("POST", "/account/v3/login/sms", {
+        body: {
+          androidId: client.deviceId,
+          captcha: code,
+          countryCode: "86",
+          countryName: "CHN",
+          mobile: normalized,
+          type: "login",
+        },
+        authenticated: false,
+      });
+      SMS_SENT_AT.delete(normalized);
+      const session = await client.adoptLogin(resp);
       return jsonResponse({ ok: true, token: session.token, uid: session.uid });
     }
 
     if (subPath === "/get_records") {
-      const { token } = body;
-      if (!token) return jsonResponse({ ok: false, msg: "缺少 Token" });
-      const client = createKeepClient(token);
-      const records = await client.fetchRecords();
-      client.close();
+      if (!body.token) return jsonResponse({ ok: false, msg: "缺少 Token" });
+      const client = await createKeepClientFromToken(body.token);
+      const records = await client.fetchImportRecords();
       return jsonResponse({ ok: true, records });
     }
 
@@ -210,20 +507,18 @@ async function handleKeepApi(subPath, body) {
       if (!Array.isArray(log_ids) || !log_ids.length) {
         return jsonResponse({ ok: false, msg: "请先选择要转换的记录" });
       }
-      const client = createKeepClient(token);
+      const client = await createKeepClientFromToken(token);
       let success = 0;
       const failedIds = [];
-      for (const logId of log_ids) {
+      for (const id of log_ids) {
         try {
-          const shift = Math.max(30, Number(shift_seconds) || 30);
-          const payload = await client.convertRecord(String(logId), shift);
+          const payload = await client.convertRecord(String(id), Math.max(30, Number(shift_seconds) || 30));
           if (await client.uploadPayload(payload)) success++;
-          else failedIds.push(logId);
+          else failedIds.push(id);
         } catch {
-          failedIds.push(logId);
+          failedIds.push(id);
         }
       }
-      client.close();
       return jsonResponse({ ok: true, success, failed: failedIds.length, failedIds });
     }
 
@@ -233,21 +528,18 @@ async function handleKeepApi(subPath, body) {
       if (!Array.isArray(log_ids) || !log_ids.length) {
         return jsonResponse({ ok: false, msg: "请先选择要删除的记录" });
       }
-      const client = createKeepClient(token);
+      const client = await createKeepClientFromToken(token);
       const deleted = [];
       const failed = [];
-      for (const logId of log_ids) {
+      for (const id of log_ids) {
         try {
-          const resp = await client.proto._request("PUT", `/pd/v3/runninglog/${String(logId)}/stage`, {
-            authenticated: true,
-          });
-          if (resp && resp.ok === true) deleted.push(String(logId));
-          else failed.push(String(logId));
+          const resp = await client.request("PUT", `/pd/v3/runninglog/${String(id)}/stage`);
+          if (resp && resp.ok === true) deleted.push(String(id));
+          else failed.push(String(id));
         } catch {
-          failed.push(String(logId));
+          failed.push(String(id));
         }
       }
-      client.close();
       return jsonResponse({
         ok: true,
         count: deleted.length,
@@ -263,19 +555,19 @@ async function handleKeepApi(subPath, body) {
       if (!Array.isArray(log_ids) || !log_ids.length) {
         return jsonResponse({ ok: false, msg: "请先选择要保存的记录" });
       }
-      const client = createKeepClient(token);
-      const dir = templateDir(`${KEEP_TEMPLATE_ROOT}/${String(client.uid || "unknown")}`);
+      const client = await createKeepClientFromToken(token);
+      const store = readAllTemplates();
+      store[client.uid] = store[client.uid] || {};
       let count = 0;
-      for (const logId of log_ids) {
+      for (const id of log_ids) {
         try {
-          const payload = await client.convertRecord(String(logId), 0);
-          saveTemplateFile(dir, String(logId), payload);
+          store[client.uid][String(id)] = await client.convertRecord(String(id), 0);
           count++;
         } catch {
-          // ignore individual failure
+          // ignore
         }
       }
-      client.close();
+      writeAllTemplates(store);
       return jsonResponse({ ok: true, count });
     }
 
@@ -283,110 +575,174 @@ async function handleKeepApi(subPath, body) {
       const { client_token, src_token } = body;
       if (!client_token) return jsonResponse({ ok: false, msg: "缺少客户 Token" });
       if (!src_token) return jsonResponse({ ok: false, msg: "缺少源账号 Token" });
-      const srcClient = createKeepClient(src_token);
-      const srcUid = String(srcClient.uid || "unknown");
-      srcClient.close();
-      const targetClient = createKeepClient(client_token);
-      const dir = templateDir(`${KEEP_TEMPLATE_ROOT}/${srcUid}`);
-      const files = listTemplates(dir).filter((f) => f.endsWith(".json"));
+      const srcClient = await createKeepClientFromToken(src_token);
+      const targetClient = await createKeepClientFromToken(client_token);
+      const store = readAllTemplates();
+      const bucket = store[srcClient.uid] || {};
+      const entries = Object.values(bucket);
       let count = 0;
-      for (const f of files) {
+      for (const tpl of entries) {
         try {
-          const tpl = loadTemplate(dir, f);
           if (await targetClient.uploadPayload(tpl)) count++;
         } catch {
-          // ignore individual failure
+          // ignore
         }
       }
-      targetClient.close();
-      return jsonResponse({ ok: true, count, total: files.length });
+      return jsonResponse({ ok: true, count, total: entries.length });
     }
 
     if (subPath === "/upload_fit") {
-      const { client_token, files = [] } = body;
+      const { client_token, files = [], jobId = "" } = body;
+      const jid = String(jobId || "").trim();
       if (!client_token) return jsonResponse({ ok: false, msg: "缺少客户 Token" });
       if (!Array.isArray(files) || !files.length) {
         return jsonResponse({ ok: false, msg: "请先选择 FIT 或 ZIP 文件" });
       }
       const parsedFiles = [];
       const results = [];
+      let totalFits = 0;
+
       for (const f of files) {
         const name = String(f.name || "unnamed");
         try {
-          const rawBuf = Buffer.from(String(f.data || ""), "base64");
-          if (!rawBuf.length) throw new Error("文件内容为空（0 字节）");
+          const dataB64 = String(f.data || "").replace(/^data:[^,]*,/, "").trim();
+          if (!dataB64) throw new Error("文件内容为空（0 字节）");
           const lower = name.toLowerCase();
           const fitBufs = [];
           if (lower.endsWith(".zip")) {
-            for (const e of unzipBuffer(rawBuf)) {
-              if (e.name.toLowerCase().endsWith(".fit")) fitBufs.push({ name: e.name, data: e.data });
+            const { entries } = await callRust("zip_unzip", { zipBase64: dataB64 });
+            for (const e of entries || []) {
+              if (e.name.toLowerCase().endsWith(".fit")) {
+                fitBufs.push({ name: e.name, dataBase64: e.dataBase64 });
+              }
             }
             if (!fitBufs.length) throw new Error("ZIP 中未找到 .fit 文件");
           } else if (lower.endsWith(".fit")) {
-            fitBufs.push({ name, data: rawBuf });
+            fitBufs.push({ name, dataBase64: dataB64 });
           } else {
             throw new Error("仅支持 .fit 或 .zip 文件");
           }
+          totalFits += fitBufs.length;
           parsedFiles.push({ name, fitBufs });
         } catch (err) {
           results.push({ name, ok: false, msg: (err && err.message) || "解析失败" });
         }
       }
 
-      const client = createKeepClient(client_token);
-      const uid = tokenClaims(client_token)._id;
-      const uploadedStarts = [];
+      updateUploadJob(jid, { total: totalFits, done: 0, name: "解析完成，开始上传", phase: "upload" });
+      const client = await createKeepClientFromToken(client_token);
+      const uploadedEntries = [];
+      let doneFits = 0;
+
       for (const item of parsedFiles) {
         let uploaded = 0;
         const starts = [];
         try {
           for (const fit of item.fitBufs) {
-            const activity = fitToActivity(fit.data);
-            const payload = buildPayload(activity, uid);
-            if (!(await client.uploadPayload(payload))) continue;
-            const startNum = Number(payload.startTime);
-            uploadedStarts.push({ name: fit.name, start: startNum });
-            starts.push({ fit: fit.name, start: startNum });
+            updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
+            const { payload, startTime } = await callRust("keep_fit_to_payload", {
+              fitBase64: fit.dataBase64,
+              uid: client.uid,
+            });
+            const ok = await client.uploadPayload(payload);
+            doneFits++;
+            updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
+            if (!ok) continue;
+            const startNum = Number(startTime);
+            uploadedEntries.push({ fit: fit.name, start: startNum, payload });
+            starts.push({ fit: fit.name, start: startNum, payload });
             uploaded++;
           }
-          results.push({ name: item.name, ok: true, uploaded, fits: item.fitBufs.length, starts, skipped: [] });
+          results.push({
+            name: item.name,
+            ok: uploaded > 0,
+            uploaded,
+            fits: item.fitBufs.length,
+            starts: starts.map((s) => ({ fit: s.fit, start: s.start })),
+            _payloads: starts,
+            skipped: [],
+            msg: uploaded === 0 ? "Keep 未受理（可能限流），可稍后补传" : undefined,
+          });
         } catch (err) {
           results.push({ name: item.name, ok: false, msg: (err && err.message) || "上传失败" });
         }
       }
-      if (uploadedStarts.length > 0) {
+
+      // 2-second delayed verification + auto-retry (now matching desktop!)
+      let autoRetried = 0;
+      let verifyUnknown = false;
+      if (uploadedEntries.length > 0) {
+        updateUploadJob(jid, { total: totalFits, done: totalFits, name: "等待 2 秒回查 Keep 账号记录…", phase: "verify" });
+        await new Promise((r) => setTimeout(r, 2000));
+        let serverStarts = null;
         try {
-          const recResp = await client.proto.getRecords();
-          const serverStarts = [];
-          for (const g of (recResp && recResp.data && recResp.data.records) || []) {
-            for (const log of (g && g.logs) || []) {
-              const st = log && log.stats && log.stats.startTime;
-              if (st) serverStarts.push(Number(st));
+          serverStarts = await client.fetchServerStarts();
+        } catch {
+          verifyUnknown = true;
+        }
+        if (serverStarts) {
+          const missing = [];
+          for (const r of results) {
+            for (const s of r._payloads || []) {
+              if (!serverStarts.some((t) => Math.abs(t - s.start) <= 5000)) missing.push(s);
             }
           }
-          if (serverStarts.length) {
+          if (missing.length > 0) {
+            updateUploadJob(jid, {
+              total: totalFits,
+              done: totalFits,
+              name: `自动原样补传 ${missing.length} 条未查到的记录…`,
+              phase: "retry",
+            });
+            for (const m of missing) {
+              try {
+                if (await client.uploadPayload(m.payload)) autoRetried++;
+              } catch {
+                // ignore
+              }
+            }
+            await new Promise((r) => setTimeout(r, 2000));
+            try {
+              serverStarts = await client.fetchServerStarts();
+            } catch {
+              verifyUnknown = true;
+            }
+          }
+          if (!verifyUnknown && serverStarts) {
             for (const r of results) {
               if (!r.starts || !r.starts.length) continue;
               const verified = r.starts.filter((s) =>
                 serverStarts.some((t) => Math.abs(t - s.start) <= 5000)
               ).length;
               r.verified = verified;
-              if (verified === 0) {
-                r.msg = "已上传（Keep 已受理）；账号记录里暂时还没看到，Keep 写入有延迟，稍后刷新确认";
+              if (verified < r.starts.length) {
+                r.verifyFailed = true;
+                r.msg =
+                  verified === 0
+                    ? "重复导入后账号里仍查不到，请到 Keep 核对"
+                    : `只查到 ${verified}/${r.starts.length} 条，其余请核对后补传`;
               }
             }
           }
-        } catch {
-          // ignore verification failure
         }
       }
-      client.close();
+
+      for (const r of results) delete r._payloads;
+      if (jid) setTimeout(() => UPLOAD_JOBS.delete(jid), 30000);
       const success = results.reduce(
         (acc, r) => acc + (r.ok ? (Array.isArray(r.starts) ? r.starts.length : r.uploaded || 0) : 0),
         0
       );
       const failed = results.filter((r) => !r.ok).length;
-      return jsonResponse({ ok: true, success, failed, results });
+      return jsonResponse({
+        ok: true,
+        received: totalFits,
+        success,
+        failed,
+        autoRetried,
+        verifyUnknown,
+        results,
+      });
     }
 
     return jsonResponse({ ok: false, msg: `未知 Keep 接口: ${subPath}` }, 404);
@@ -395,91 +751,239 @@ async function handleKeepApi(subPath, body) {
   }
 }
 
-// ---------- Codoon API Handlers ----------
+// ---------- Codoon Handlers (Crypto/Protobuf/Brotli/ZIP via Rust WASM, HTTP via NativeBridge) ----------
+function readCodoonAuth() {
+  try {
+    return JSON.parse(localStorage.getItem(CODOON_AUTH_STORE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeCodoonAuth(obj) {
+  try {
+    localStorage.setItem(CODOON_AUTH_STORE_KEY, JSON.stringify(obj));
+  } catch {
+    // ignore
+  }
+}
+
+function isCodoonTokenInvalid(status, json) {
+  if (status === 401) return true;
+  if (!json) return false;
+  const str = JSON.stringify(json);
+  return json.code === 1002 || json.code === "1002" || /invalid_token|token_expired/i.test(str);
+}
+
+async function codoonTokenCall(reqPayload) {
+  const { url, headers } = await callRust("codoon_token_request", reqPayload);
+  const resp = await externalFetch(url, { method: "GET", headers, timeoutMs: 25000 });
+  const text = await resp.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  if (!json || !json.access_token) {
+    throw new Error(`咕咚登录取 token 失败 (${resp.status})：${String(text).slice(0, 120)}`);
+  }
+  const rawExp = Number(json.expire_in || json.expires_in || 0);
+  const expiresIn =
+    rawExp > 1e9 ? Math.max(0, rawExp - Math.floor(Date.now() / 1000)) : rawExp || 7200;
+  return {
+    token: json.access_token,
+    refreshToken: json.refresh_token || "",
+    uid: String(json.user_id || ""),
+    expiresIn,
+  };
+}
+
+async function codoonUploadZipOnce(zipBytes, token) {
+  const applyBody = JSON.stringify({
+    bucket: "tmp-sport-data",
+    file_ext: "",
+    content_type: "application/json",
+    business: "sport",
+  });
+  const { headers: applyHdrs } = await callRust("codoon_api_headers", {
+    endpoint: "/v2/cds/apply_upload_oss_signature",
+    body: applyBody,
+    contentType: "application/json; charset=utf-8",
+    token,
+  });
+  const applyResp = await externalFetch(`${CODOON_HOST}/v2/cds/apply_upload_oss_signature`, {
+    method: "POST",
+    headers: applyHdrs,
+    body: applyBody,
+    timeoutMs: 25000,
+  });
+  const applyText = await applyResp.text();
+  let applyJson;
+  try {
+    applyJson = JSON.parse(applyText);
+  } catch {
+    throw new Error(`apply 返回非 JSON：${applyText.slice(0, 120)}`);
+  }
+  if (isCodoonTokenInvalid(applyResp.status, applyJson)) {
+    const err = new Error("CODOON_TOKEN_EXPIRED");
+    err.tokenExpired = true;
+    throw err;
+  }
+  if (!applyJson.data) {
+    throw new Error(`apply 失败：${JSON.stringify(applyJson).slice(0, 160)}`);
+  }
+
+  const oss = applyJson.data;
+  const ossKey = new URL(oss.upload_url).pathname.slice(1);
+  const putResp = await externalFetch(oss.upload_url, {
+    method: "PUT",
+    headers: {
+      "Content-Type": oss.content_type,
+      "x-oss-date": oss.date,
+      Date: oss.date,
+      Authorization: oss.signature,
+    },
+    body: zipBytes,
+    timeoutMs: 30000,
+  });
+  if (!putResp.ok) {
+    throw new Error(`OSS PUT 失败：${putResp.status} ${(await putResp.text()).slice(0, 80)}`);
+  }
+
+  const postBody = `oss_key=${encodeURIComponent(ossKey)}`;
+  const { headers: postHdrs } = await callRust("codoon_api_headers", {
+    endpoint: "/api/post_sport_oss",
+    body: postBody,
+    contentType: "application/x-www-form-urlencoded",
+    token,
+  });
+  const postResp = await externalFetch(`${CODOON_HOST}/api/post_sport_oss`, {
+    method: "POST",
+    headers: postHdrs,
+    body: postBody,
+    timeoutMs: 25000,
+  });
+  const postText = await postResp.text();
+  let postJson;
+  try {
+    postJson = JSON.parse(postText);
+  } catch {
+    throw new Error(`post_sport_oss 返回非 JSON：${postText.slice(0, 120)}`);
+  }
+  if (isCodoonTokenInvalid(postResp.status, postJson)) {
+    const err = new Error("CODOON_TOKEN_EXPIRED");
+    err.tokenExpired = true;
+    throw err;
+  }
+  return { ossKey, postJson };
+}
+
 async function handleCodoonApi(subPath, body) {
   try {
     if (subPath === "/login") {
-      const { phone, password } = body;
-      const auth = await codoonLogin(phone, password);
-      codoonWriteAuth(CODOON_AUTH_PATH, {
-        phone: String(phone || ""),
-        password: String(password || ""),
+      const auth = await codoonTokenCall({
+        mode: "login",
+        phone: String(body.phone || ""),
+        password: String(body.password || ""),
+      });
+      // Security: store only refresh_token, never plaintext password
+      writeCodoonAuth({
         refresh_token: auth.refreshToken,
         user_id: auth.uid,
-        expire_at: Date.now() + (Number(auth.expiresIn) || 7200) * 1000,
+        expire_at: Date.now() + auth.expiresIn * 1000,
       });
       return jsonResponse({
         ok: true,
         token: auth.token,
         uid: auth.uid,
-        expiresIn: auth.expiresIn || 7200,
+        expiresIn: auth.expiresIn,
       });
     }
 
     if (subPath === "/upload") {
-      const token = String(body.token || "").trim();
-      const uid = String(body.uid || "").trim();
+      let token = String(body.token || "").trim();
+      let uid = String(body.uid || "").trim();
       const files = Array.isArray(body.files) ? body.files : [];
       if (!token) return jsonResponse({ ok: false, msg: "缺少咕咚 Token，请先登录" });
       if (!uid) return jsonResponse({ ok: false, msg: "缺少 uid，请重新登录" });
       if (!files.length) return jsonResponse({ ok: false, msg: "请先选择要上传的文件" });
 
-      const opts = {
-        token,
-        uid,
-        sport: Number(body.sport) || 1,
-        cadence:
-          body.cadence === "" || body.cadence == null ? 176 : Math.max(0, Number(body.cadence) || 0),
-        start: body.start ? String(body.start) : "",
-        refreshAuth: async () => {
-          const cached = codoonReadAuth(CODOON_AUTH_PATH) || {};
-          if (cached.refresh_token) {
-            try {
-              const refreshed = await codoonRefreshToken(cached.refresh_token);
-              codoonWriteAuth(CODOON_AUTH_PATH, {
-                ...cached,
-                refresh_token: refreshed.refreshToken,
-                user_id: refreshed.uid || cached.user_id,
-              });
-              return { token: refreshed.token, uid: refreshed.uid || cached.user_id };
-            } catch {
-              // fallback to password re-login
-            }
-          }
-          if (cached.phone && cached.password) {
-            const relogin = await codoonLogin(cached.phone, cached.password);
-            return { token: relogin.token, uid: relogin.uid };
-          }
-          return null;
-        },
-      };
+      const sport = Number(body.sport) || 1;
+      const cadence =
+        body.cadence === "" || body.cadence == null ? 176 : Math.max(0, Number(body.cadence) || 0);
+      const start = body.start ? String(body.start) : null;
 
       const results = [];
       let success = 0;
+
       for (const file of files) {
         try {
           if (!file || !file.name || !file.data) throw new Error("文件内容为空");
           if (/\.zip$/i.test(String(file.name))) {
             throw new Error("不支持 ZIP，请直接上传 .fit / .gpx / .tcx / .json");
           }
-          const buf = Buffer.from(String(file.data).replace(/^data:[^,]*,/, ""), "base64");
-          if (buf.length < 20) throw new Error("文件内容为空");
-          const uploaded = await codoonUploadOne(String(file.name), buf, opts);
+          const cleanB64 = String(file.data).replace(/^data:[^,]*,/, "").trim();
+          const built = await callRust("codoon_build_package", {
+            fileName: String(file.name),
+            fileBase64: cleanB64,
+            uid,
+            sport,
+            cadence,
+            start,
+          });
+          const zipBytes = base64ToBytes(built.zipBase64);
+
+          let uploadRes;
+          try {
+            uploadRes = await codoonUploadZipOnce(zipBytes, token);
+          } catch (err) {
+            if (err && err.tokenExpired) {
+              const cached = readCodoonAuth();
+              if (cached.refresh_token) {
+                const refreshed = await codoonTokenCall({
+                  mode: "refresh",
+                  refreshToken: cached.refresh_token,
+                });
+                token = refreshed.token;
+                if (refreshed.uid) uid = refreshed.uid;
+                writeCodoonAuth({
+                  refresh_token: refreshed.refreshToken || cached.refresh_token,
+                  user_id: uid,
+                  expire_at: Date.now() + refreshed.expiresIn * 1000,
+                });
+                uploadRes = await codoonUploadZipOnce(zipBytes, token);
+              } else {
+                throw new Error("咕咚 Token 已失效，请重新登录");
+              }
+            } else {
+              throw err;
+            }
+          }
+
+          const postJson = uploadRes.postJson;
+          const ok = postJson && (postJson.code === 0 || postJson.status === "OK");
+          if (!ok) {
+            const reason =
+              (postJson && (postJson.description || postJson.msg || postJson.status)) || "未知错误";
+            throw new Error(`咕咚入库失败：${String(reason).slice(0, 120)}`);
+          }
+          const routeId = (postJson.data && postJson.data.route_id) || "";
           success++;
           results.push({
             name: String(file.name),
             ok: true,
-            routeId: uploaded.routeId,
-            distance: uploaded.distance,
-            duration: uploaded.duration,
-            pace: uploaded.pace,
-            points: uploaded.points,
-            startText: uploaded.startText,
+            routeId,
+            distance: built.summary.distance,
+            duration: built.summary.duration,
+            pace: built.summary.pace,
+            points: built.summary.points,
+            startText: built.summary.startText,
           });
         } catch (err) {
           results.push({ name: file && file.name, ok: false, msg: (err && err.message) || "上传失败" });
         }
       }
+
       return jsonResponse({
         ok: true,
         success,
@@ -497,69 +1001,49 @@ async function handleCodoonApi(subPath, body) {
 // ---------- In-App Local API Router ----------
 export async function handleLocalApi(pathname, searchParams, method, init) {
   if (pathname === "/api/app-version") {
-    return jsonResponse({ version: APP_VERSION });
+    return jsonResponse({ version: APP_VERSION, engine: "rust-wasm" });
   }
 
   if (pathname === "/api/preview" && method === "POST") {
     try {
       const body = await readJsonBody(init);
-      const sim = simulateRun(body);
-      return jsonResponse({
-        totalDistanceMeters: sim.totalDistanceMeters,
-        totalDurationSec: sim.totalDurationSec,
-        samples: sim.samples,
-        calories: sim.calories,
-        avgHeartRate: sim.avgHeartRate,
-        avgCadence: sim.avgCadence,
-        totalAscent: sim.totalAscent,
-        avgPower: sim.avgPower,
-        lapsUsed: sim.lapsUsed,
-        lapMeters: sim.lapMeters,
-      });
+      const data = await callRust("simulate_run", body);
+      return jsonResponse(data);
     } catch (err) {
-      return jsonResponse({ error: (err && err.message) || "生成预览失败" }, err && err.statusCode === 400 ? 400 : 500);
+      return jsonResponse({ error: (err && err.message) || "生成预览失败" }, 400);
     }
   }
 
   if (pathname === "/api/generate-fit" && method === "POST") {
     try {
       const body = await readJsonBody(init);
-      const rawVariant = Number(body.variantIndex);
-      const variantIndex = Number.isFinite(rawVariant) && rawVariant > 0 ? Math.floor(rawVariant) : 1;
-      const sim = simulateRun(body);
-      const fitBuffer = encodeFitBuffer(sim);
+      const data = await callRust("generate_fit", body);
+      const fitBytes = base64ToBytes(data.fitBase64);
+      rememberGeneratedFit(data.fileName, data.fitBase64);
 
-      const kmLabel = Math.max(1, Math.round(sim.totalDistanceMeters / 1000));
-      const datePrefix = `${sim.startDate.getMonth() + 1}月${sim.startDate.getDate()}号`;
-      const fileName = `${datePrefix} ${kmLabel}km${variantIndex > 1 ? `(${variantIndex})` : ""}.fit`;
-
-      rememberGeneratedFit(fileName, fitBuffer);
-
-      return new Response(new Uint8Array(fitBuffer), {
+      return new Response(fitBytes, {
         status: 200,
         headers: {
           "Content-Type": "application/vnd.ant.fit",
-          "X-Real-Distance": String(Math.round(sim.totalDistanceMeters)),
-          "X-Used-Laps": String(sim.lapsUsed),
-          "X-Duration": String(Math.round(sim.totalDurationSec)),
-          "X-Avg-Hr": String(sim.avgHeartRate),
-          "X-Avg-Cadence": String(sim.avgCadence),
-          "X-Ascent": String(sim.totalAscent),
-          "X-Avg-Power": String(sim.avgPower),
-          "X-Calories": String(sim.calories),
-          "X-File-Name": encodeURIComponent(fileName),
+          "X-Real-Distance": String(Math.round(data.totalDistanceMeters)),
+          "X-Used-Laps": String(data.lapsUsed),
+          "X-Duration": String(Math.round(data.totalDurationSec)),
+          "X-Avg-Hr": String(data.avgHeartRate),
+          "X-Avg-Cadence": String(data.avgCadence),
+          "X-Ascent": String(data.totalAscent),
+          "X-Avg-Power": String(data.avgPower),
+          "X-Calories": String(data.calories),
+          "X-File-Name": encodeURIComponent(data.fileName),
         },
       });
     } catch (err) {
-      return jsonResponse({ error: (err && err.message) || "生成 FIT 失败" }, err && err.statusCode === 400 ? 400 : 500);
+      return jsonResponse({ error: (err && err.message) || "生成 FIT 失败" }, 400);
     }
   }
 
   if (pathname === "/api/geocode") {
     const q = String(searchParams.get("q") || "").trim();
     if (!q) return jsonResponse({ features: [] });
-
-    // Direct lat,lng or lng,lat coordinate input support
     const coordMatch = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,，\s]+\s*(-?\d+(?:\.\d+)?)\s*$/);
     if (coordMatch) {
       let a = Number(coordMatch[1]);
@@ -581,11 +1065,11 @@ export async function handleLocalApi(pathname, searchParams, method, init) {
         });
       }
     }
-
     try {
-      const resp = await externalFetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5`, {
-        headers: { "User-Agent": "FitTool-Android/3.20.80" },
-      });
+      const resp = await externalFetch(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5`,
+        { headers: { "User-Agent": "FitTool-Mobile/3.20.80" }, timeoutMs: 10000 }
+      );
       if (!resp.ok) return jsonResponse({ features: [] });
       return jsonResponse(await resp.json());
     } catch {
@@ -594,7 +1078,9 @@ export async function handleLocalApi(pathname, searchParams, method, init) {
   }
 
   if (pathname.startsWith("/api/keep/")) {
-    return handleKeepApi(pathname.slice("/api/keep".length), await readJsonBody(init));
+    const sub = pathname.slice("/api/keep".length);
+    const body = method === "GET" ? {} : await readJsonBody(init);
+    return handleKeepApi(sub, searchParams, body);
   }
 
   if (pathname.startsWith("/api/codoon/")) {
@@ -608,33 +1094,26 @@ export async function handleLocalApi(pathname, searchParams, method, init) {
 globalThis.fetch = async function patchedFetch(input, init) {
   const urlStr = typeof input === "string" ? input : input && input.url ? input.url : String(input);
 
-  // Local /api/* requests -> execute in-app on phone
   if (urlStr.startsWith("/api/")) {
     const u = new URL(urlStr, "https://localhost");
     const method = String((init && init.method) || "GET").toUpperCase();
     return handleLocalApi(u.pathname, u.searchParams, method, init);
   }
-  if (
-    typeof location !== "undefined" &&
-    urlStr.startsWith(location.origin + "/api/")
-  ) {
+  if (typeof location !== "undefined" && urlStr.startsWith(location.origin + "/api/")) {
     const u = new URL(urlStr);
     const method = String((init && init.method) || "GET").toUpperCase();
     return handleLocalApi(u.pathname, u.searchParams, method, init);
   }
-
-  // External HTTPS requests (Keep, Codoon, OSS, Photon) -> NativeBridge when inside APK
   if (/^https?:\/\//i.test(urlStr)) {
     const isSameOrigin = typeof location !== "undefined" && urlStr.startsWith(location.origin + "/");
     if (!isSameOrigin) {
       return externalFetch(urlStr, init);
     }
   }
-
   return rawFetch(input, init);
 };
 
-// ---------- Android Native Hardware GPS Bridge ----------
+// ---------- Native Hardware GPS Bridge ----------
 if (IS_NATIVE && typeof navigator !== "undefined") {
   const nativeGeo = {
     getCurrentPosition(success, error, opts = {}) {
@@ -674,16 +1153,13 @@ if (IS_NATIVE && typeof navigator !== "undefined") {
   };
 
   try {
-    Object.defineProperty(navigator, "geolocation", {
-      value: nativeGeo,
-      configurable: true,
-    });
+    Object.defineProperty(navigator, "geolocation", { value: nativeGeo, configurable: true });
   } catch {
     // fallback if read-only
   }
 }
 
-// ---------- Android Native Blob Download + Toast/Share Bar ----------
+// ---------- Native Blob Download + Toast/Share Bar ----------
 function showSavedToast(fileName, savedPath, shareUri) {
   if (typeof document === "undefined") return;
   let bar = document.getElementById("ftNativeToast");
@@ -736,7 +1212,7 @@ if (IS_NATIVE && typeof HTMLAnchorElement !== "undefined") {
       rawFetch(href)
         .then((r) => r.arrayBuffer())
         .then((ab) => {
-          const base64 = bufferToBase64(ab);
+          const base64 = bytesToBase64(new Uint8Array(ab));
           const lower = fileName.toLowerCase();
           const mimeType = lower.endsWith(".fit")
             ? "application/octet-stream"
@@ -761,6 +1237,7 @@ globalThis.FitToolMobile = {
   isNative: IS_NATIVE,
   platform: PLATFORM,
   version: APP_VERSION,
+  engine: "rust-wasm",
   getRecentGeneratedFits,
   showSavedToast,
 };
