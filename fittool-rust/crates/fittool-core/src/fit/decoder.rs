@@ -1,7 +1,6 @@
 use crate::fit::encoder::FIT_EPOCH_UNIX_SEC;
 use crate::geo::from_semicircles;
 use crate::{FitToolError, Result};
-use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct DecodedRecord {
@@ -40,6 +39,7 @@ struct MesgDef {
     arch: u8, // 0 = LE, 1 = BE
     mesg_num: u16,
     fields: Vec<FieldDef>,
+    total_field_bytes: usize,
     dev_data_bytes: usize,
 }
 
@@ -86,7 +86,7 @@ pub fn decode_fit(buf: &[u8]) -> Result<DecodedFit> {
     let data_len = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]) as usize;
     let end = header_len.saturating_add(data_len).min(buf.len());
 
-    let mut defs: HashMap<u8, MesgDef> = HashMap::new();
+    let mut defs: [Option<MesgDef>; 16] = std::array::from_fn(|_| None);
     let mut pos = header_len;
     let mut last_timestamp: u32 = 0;
 
@@ -117,10 +117,13 @@ pub fn decode_fit(buf: &[u8]) -> Result<DecodedFit> {
                 break;
             }
             let mut fields = Vec::with_capacity(field_count);
+            let mut total_field_bytes = 0usize;
             for _ in 0..field_count {
+                let sz = buf[pos + 1];
+                total_field_bytes += sz as usize;
                 fields.push(FieldDef {
                     num: buf[pos],
-                    size: buf[pos + 1],
+                    size: sz,
                     base_type: buf[pos + 2],
                 });
                 pos += 3;
@@ -140,15 +143,13 @@ pub fn decode_fit(buf: &[u8]) -> Result<DecodedFit> {
                 }
             }
 
-            defs.insert(
-                local_num,
-                MesgDef {
-                    arch,
-                    mesg_num,
-                    fields,
-                    dev_data_bytes,
-                },
-            );
+            defs[local_num as usize] = Some(MesgDef {
+                arch,
+                mesg_num,
+                fields,
+                total_field_bytes,
+                dev_data_bytes,
+            });
             continue;
         }
 
@@ -166,12 +167,11 @@ pub fn decode_fit(buf: &[u8]) -> Result<DecodedFit> {
             (hdr & 0x0f, None)
         };
 
-        let def = match defs.get(&local_num) {
-            Some(d) => d.clone(),
-            None => break,
+        let Some(def) = defs[local_num as usize].as_ref() else {
+            break;
         };
 
-        let total_field_bytes: usize = def.fields.iter().map(|f| f.size as usize).sum();
+        let total_field_bytes = def.total_field_bytes;
         if pos + total_field_bytes + def.dev_data_bytes > end {
             break;
         }

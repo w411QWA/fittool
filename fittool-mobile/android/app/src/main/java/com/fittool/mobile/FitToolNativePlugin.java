@@ -2,6 +2,7 @@ package com.fittool.mobile;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -33,6 +34,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -40,9 +42,12 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(
@@ -58,18 +63,46 @@ import java.util.concurrent.atomic.AtomicBoolean;
     }
 )
 public class FitToolNativePlugin extends Plugin {
-    private static final ExecutorService HTTP_POOL = Executors.newCachedThreadPool();
+    private static final int MAX_HTTP_RESPONSE_BYTES = 25 * 1024 * 1024;
+    private static final long MAX_STALE_LAST_KNOWN_MS = 120_000L;
+    private static final ExecutorService HTTP_POOL = new ThreadPoolExecutor(
+        2, 8, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64)
+    );
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable activeLocationCleanup = null;
+
+    @Override
+    protected void handleOnDestroy() {
+        cancelActiveLocation();
+        super.handleOnDestroy();
+    }
+
+    private void cancelActiveLocation() {
+        mainHandler.post(() -> {
+            if (activeLocationCleanup != null) {
+                Runnable r = activeLocationCleanup;
+                activeLocationCleanup = null;
+                r.run();
+            }
+        });
+    }
 
     @PluginMethod
     public void httpRequest(PluginCall call) {
         final String urlStr = call.getString("url", "");
-        final String method = call.getString("method", "GET").toUpperCase();
+        final String method = call.getString("method", "GET").toUpperCase(Locale.ROOT);
         final JSObject reqHeaders = call.getObject("headers", new JSObject());
         final String bodyBase64 = call.getString("bodyBase64", "");
-        final int timeoutMs = call.getInt("timeoutMs", 25000);
+        final int timeoutMs = Math.max(5000, Math.min(60000, call.getInt("timeoutMs", 25000)));
 
         if (urlStr == null || urlStr.isEmpty()) {
             call.reject("Missing URL");
+            return;
+        }
+        String lowUrl = urlStr.toLowerCase(Locale.ROOT);
+        if (!lowUrl.startsWith("http://") && !lowUrl.startsWith("https://")) {
+            call.reject("Unsupported URL scheme");
             return;
         }
 
@@ -107,15 +140,23 @@ public class FitToolNativePlugin extends Plugin {
 
                 int status = conn.getResponseCode();
                 String statusText = conn.getResponseMessage();
+                long contentLen = conn.getContentLengthLong();
+                if (contentLen > MAX_HTTP_RESPONSE_BYTES) {
+                    call.reject("Response exceeds 25 MB safety limit");
+                    return;
+                }
                 InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-                byte[] respBytes = readAllBytes(stream);
+                byte[] respBytes = readAllBytesCapped(stream, MAX_HTTP_RESPONSE_BYTES);
 
                 JSObject respHeaders = new JSObject();
                 Map<String, List<String>> hdrMap = conn.getHeaderFields();
                 if (hdrMap != null) {
                     for (Map.Entry<String, List<String>> entry : hdrMap.entrySet()) {
                         if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
-                            respHeaders.put(entry.getKey().toLowerCase(), entry.getValue().get(0));
+                            respHeaders.put(
+                                entry.getKey().toLowerCase(Locale.ROOT),
+                                String.join(", ", entry.getValue())
+                            );
                         }
                     }
                 }
@@ -151,7 +192,7 @@ public class FitToolNativePlugin extends Plugin {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             fetchAndroidLocation(call);
         } else {
-            call.reject("未授予手机位置权限，请在系统设置中允许 FitTool 访问位置信息", "PERMISSION_DENIED");
+            call.reject("未授予手机位置权限，请在系统设置中允许 迹步 访问位置信息", "PERMISSION_DENIED");
         }
     }
 
@@ -165,8 +206,13 @@ public class FitToolNativePlugin extends Plugin {
             return;
         }
 
-        Handler mainHandler = new Handler(Looper.getMainLooper());
         mainHandler.post(() -> {
+            if (activeLocationCleanup != null) {
+                Runnable prev = activeLocationCleanup;
+                activeLocationCleanup = null;
+                prev.run();
+            }
+
             List<String> providers = new ArrayList<>();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {
@@ -186,14 +232,16 @@ public class FitToolNativePlugin extends Plugin {
                 }
             } catch (Exception ignored) {}
 
-            // Check fresh last-known fix first
+            // Check reasonably fresh last-known fix
             Location bestLast = null;
             long now = System.currentTimeMillis();
             for (String p : providers) {
                 try {
                     Location l = lm.getLastKnownLocation(p);
-                    if (l != null && (bestLast == null || l.getAccuracy() < bestLast.getAccuracy())) {
-                        bestLast = l;
+                    if (l != null && (now - l.getTime()) <= MAX_STALE_LAST_KNOWN_MS) {
+                        if (bestLast == null || l.getAccuracy() < bestLast.getAccuracy()) {
+                            bestLast = l;
+                        }
                     }
                 } catch (Exception ignored) {}
             }
@@ -213,10 +261,11 @@ public class FitToolNativePlugin extends Plugin {
             }
 
             final AtomicBoolean finished = new AtomicBoolean(false);
-            final Location[] bestLive = new Location[] { bestLast };
+            final Location[] bestLive = new Location[] { null };
+            final Location fallbackLast = bestLast;
             final List<LocationListener> activeListeners = new ArrayList<>();
 
-            final Runnable cleanup = () -> {
+            final Runnable cleanupListeners = () -> {
                 for (LocationListener listener : activeListeners) {
                     try {
                         lm.removeUpdates(listener);
@@ -227,12 +276,22 @@ public class FitToolNativePlugin extends Plugin {
 
             final Runnable timeoutTask = () -> {
                 if (finished.compareAndSet(false, true)) {
-                    cleanup.run();
-                    if (bestLive[0] != null) {
-                        call.resolve(locationToJs(bestLive[0]));
+                    activeLocationCleanup = null;
+                    cleanupListeners.run();
+                    Location pick = bestLive[0] != null ? bestLive[0] : fallbackLast;
+                    if (pick != null) {
+                        call.resolve(locationToJs(pick));
                     } else {
                         call.reject("GPS 搜星超时，请移至窗边/室外并确认已开启定位服务");
                     }
+                }
+            };
+
+            activeLocationCleanup = () -> {
+                if (finished.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(timeoutTask);
+                    cleanupListeners.run();
+                    call.reject("定位请求已取消");
                 }
             };
 
@@ -247,8 +306,9 @@ public class FitToolNativePlugin extends Plugin {
                         boolean isGps = LocationManager.GPS_PROVIDER.equals(location.getProvider());
                         if (location.getAccuracy() <= 25f || (isGps && location.getAccuracy() <= 50f)) {
                             if (finished.compareAndSet(false, true)) {
+                                activeLocationCleanup = null;
                                 mainHandler.removeCallbacks(timeoutTask);
-                                cleanup.run();
+                                cleanupListeners.run();
                                 call.resolve(locationToJs(location));
                             }
                         }
@@ -269,8 +329,9 @@ public class FitToolNativePlugin extends Plugin {
             }
 
             if (activeListeners.isEmpty()) {
-                if (bestLast != null) {
-                    call.resolve(locationToJs(bestLast));
+                activeLocationCleanup = null;
+                if (fallbackLast != null) {
+                    call.resolve(locationToJs(fallbackLast));
                 } else {
                     call.reject("无法注册系统定位监听");
                 }
@@ -294,6 +355,15 @@ public class FitToolNativePlugin extends Plugin {
         return obj;
     }
 
+    private static String sanitizeFileName(String rawName) {
+        String s = rawName != null ? rawName.replaceAll("[\\\\/:*?\"<>|]", "_").trim() : "";
+        while (s.startsWith(".")) {
+            s = s.substring(1);
+        }
+        s = s.replace("..", "_").trim();
+        return s.isEmpty() ? "run.fit" : s;
+    }
+
     @PluginMethod
     public void saveDownload(PluginCall call) {
         String rawName = call.getString("fileName", "run.fit");
@@ -305,17 +375,23 @@ public class FitToolNativePlugin extends Plugin {
             return;
         }
 
-        final String safeName = rawName.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
-        final String finalName = safeName.isEmpty() ? "run.fit" : safeName;
+        final String finalName = sanitizeFileName(rawName);
 
         HTTP_POOL.execute(() -> {
             try {
                 byte[] data = Base64.decode(base64, Base64.DEFAULT);
                 Context ctx = getContext();
 
-                // 1. Always write a shareable copy in app cache for FileProvider sharing
+                // 1. Write a shareable copy in app cache for FileProvider sharing (with simple cleanup of old files)
                 File shareDir = new File(ctx.getCacheDir(), "shared");
                 if (!shareDir.exists()) shareDir.mkdirs();
+                File[] oldShared = shareDir.listFiles();
+                if (oldShared != null && oldShared.length > 20) {
+                    long cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+                    for (File f : oldShared) {
+                        if (f.lastModified() < cutoff) f.delete();
+                    }
+                }
                 File shareFile = new File(shareDir, finalName);
                 try (FileOutputStream fos = new FileOutputStream(shareFile)) {
                     fos.write(data);
@@ -348,20 +424,32 @@ public class FitToolNativePlugin extends Plugin {
                         displayPath = shareFile.getAbsolutePath();
                     }
                 } else {
-                    File pubDir = new File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                        "FitTool"
-                    );
-                    File targetDir = pubDir;
-                    if (!targetDir.exists() && !targetDir.mkdirs()) {
-                        File extDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                        targetDir = new File(extDir != null ? extDir : ctx.getFilesDir(), "FitTool");
-                        targetDir.mkdirs();
+                    File outFile = null;
+                    try {
+                        File pubDir = new File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                            "FitTool"
+                        );
+                        if (pubDir.exists() || pubDir.mkdirs()) {
+                            File candidate = new File(pubDir, finalName);
+                            try (FileOutputStream fos = new FileOutputStream(candidate)) {
+                                fos.write(data);
+                                fos.flush();
+                            }
+                            outFile = candidate;
+                        }
+                    } catch (Exception ignored) {
+                        outFile = null;
                     }
-                    File outFile = new File(targetDir, finalName);
-                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                        fos.write(data);
-                        fos.flush();
+                    if (outFile == null) {
+                        File extDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                        File fallbackDir = new File(extDir != null ? extDir : ctx.getFilesDir(), "FitTool");
+                        fallbackDir.mkdirs();
+                        outFile = new File(fallbackDir, finalName);
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            fos.write(data);
+                            fos.flush();
+                        }
                     }
                     displayPath = outFile.getAbsolutePath();
                 }
@@ -388,10 +476,16 @@ public class FitToolNativePlugin extends Plugin {
         }
         try {
             Uri uri = Uri.parse(uriStr);
+            String expectedAuthority = getContext().getPackageName() + ".fileprovider";
+            if (!"content".equals(uri.getScheme()) || !expectedAuthority.equals(uri.getAuthority())) {
+                call.reject("非法的文件分享 URI");
+                return;
+            }
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("*/*");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.putExtra(Intent.EXTRA_SUBJECT, fileName);
+            intent.setClipData(ClipData.newRawUri(fileName, uri));
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooser = Intent.createChooser(intent, "分享 " + fileName);
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -402,12 +496,17 @@ public class FitToolNativePlugin extends Plugin {
         }
     }
 
-    private static byte[] readAllBytes(InputStream is) throws Exception {
+    private static byte[] readAllBytesCapped(InputStream is, int maxBytes) throws IOException {
         if (is == null) return new byte[0];
         try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             byte[] buf = new byte[8192];
+            int total = 0;
             int n;
             while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new IOException("Response exceeds " + maxBytes + " bytes");
+                }
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();

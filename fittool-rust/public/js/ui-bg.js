@@ -107,6 +107,8 @@ export function initUiBg(ctx) {
     bgDragMode = false;
     const layer = document.getElementById("uiBgLayer");
     if (layer) layer.style.display = "none";
+    document.removeEventListener("mousemove", onDragMove);
+    document.removeEventListener("mouseup", onDragUp);
     const btn = document.getElementById("baseImgDragBtn");
     if (btn) btn.textContent = "调整底图位置（按住拖动）";
     const doneBtn = document.getElementById("bgDragDoneBtn");
@@ -125,6 +127,8 @@ export function initUiBg(ctx) {
     bgDragMode = true;
     const layer = document.getElementById("uiBgLayer");
     if (layer) layer.style.display = "block";
+    document.removeEventListener("mousemove", onDragMove);
+    document.removeEventListener("mouseup", onDragUp);
     const btn = document.getElementById("baseImgDragBtn");
     if (btn) btn.textContent = "调整底图位置（拖动中…）";
     const doneBtn = document.getElementById("bgDragDoneBtn");
@@ -175,6 +179,9 @@ export function initUiBg(ctx) {
         applyUiBg();
         persistUiBg(uiBgDataUrl);
         updateMessage("界面底图已导入并保存（透明度/显示方式可在设置中调整）");
+      };
+      reader.onerror = () => {
+        updateMessage("图片读取失败，请重试", true);
       };
       reader.readAsDataURL(file);
     });

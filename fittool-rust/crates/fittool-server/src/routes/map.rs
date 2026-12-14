@@ -54,7 +54,19 @@ async fn write_tile_cache(dir: &Path, key: &str, data: &[u8]) {
     if let Some(parent) = file.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    let _ = tokio::fs::write(&file, data).await;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = file.with_extension(format!("tmp.{nanos}"));
+    if tokio::fs::write(&tmp, data).await.is_ok() {
+        if tokio::fs::rename(&tmp, &file).await.is_err() {
+            let _ = tokio::fs::remove_file(&file).await;
+            if tokio::fs::rename(&tmp, &file).await.is_err() {
+                let _ = tokio::fs::remove_file(&tmp).await;
+            }
+        }
+    }
 }
 
 /// Background async cache pruning: remove expired tiles and enforce 200 MB cap (oldest first).
@@ -216,6 +228,9 @@ async fn api_tile_proxy(State(state): State<Arc<AppState>>, Query(q): Query<Tile
     let (Some(x), Some(y), Some(z)) = (q.x, q.y, q.z) else {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "bad tile coords" }))).into_response();
     };
+    if x < 0 || y < 0 || !(0..=22).contains(&z) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "tile coords out of range" }))).into_response();
+    }
     let layer = match q.layer.as_deref() {
         Some("cia") => "cia",
         Some("vec") => "vec",
@@ -382,6 +397,7 @@ async fn api_locate_windows(peer: Option<ConnectInfo<SocketAddr>>) -> Response {
             "-File",
             &script_path.to_string_lossy(),
         ])
+        .kill_on_drop(true)
         .creation_flags(CREATE_NO_WINDOW);
 
         let output = tokio::time::timeout(Duration::from_secs(25), cmd.output()).await;

@@ -202,7 +202,18 @@
           body: JSON.stringify({ sid: sid }),
         }).catch(function () {});
 
-        async function sendCoords(lat, lon, acc, coordType, source) {
+        var lastSentAt = 0;
+        var inFlightReport = false;
+        var pendingReport = null;
+
+        async function sendCoords(lat, lon, acc, coordType, source, force) {
+          var now = Date.now();
+          if (!force && (inFlightReport || now - lastSentAt < 1000)) {
+            pendingReport = { lat: lat, lon: lon, acc: acc, coordType: coordType, source: source };
+            return;
+          }
+          inFlightReport = true;
+          lastSentAt = now;
           try {
             var resp = await fetch("/api/phone-locate/report", {
               method: "POST",
@@ -230,6 +241,15 @@
             );
           } catch (e) {
             setStatus("err", "回传电脑失败", e.message || "请检查手机与电脑是否仍在同一局域网");
+          } finally {
+            inFlightReport = false;
+            if (pendingReport) {
+              var next = pendingReport;
+              pendingReport = null;
+              setTimeout(function () {
+                sendCoords(next.lat, next.lon, next.acc, next.coordType, next.source, true);
+              }, 800);
+            }
           }
         }
 
@@ -308,11 +328,15 @@
             lat = b;
             lon = a;
           }
+          if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+            setStatus("err", "坐标超出有效范围", "纬度须在 -90~90，经度须在 -180~180 之间");
+            return;
+          }
           mLat.textContent = lat.toFixed(6);
           mLon.textContent = lon.toFixed(6);
           mAcc.textContent = "手动";
           var cType = document.getElementById("manualType").value;
-          sendCoords(lat, lon, null, cType, "manual");
+          sendCoords(lat, lon, null, cType, "manual", true);
         };
 
         startGps();

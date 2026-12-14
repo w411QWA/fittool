@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-title" content="迹步">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.json">
 <title>咕咚上传工具 · 迹步</title>
 <style>
         :root {
@@ -482,7 +481,7 @@
 (function(){
   var K='ft_recent_generated_fits_v1';
   window.FitToolMobile={
-    isNative:false,platform:'web',version:'3.20.80-pwa',
+    isNative:false,platform:'desktop',version:'3.20.80-desktop',
     getRecentGeneratedFits:function(){try{var a=JSON.parse(localStorage.getItem(K)||'[]');return Array.isArray(a)?a:[];}catch(e){return[];}},
     rememberFit:function(name,b64){try{var a=this.getRecentGeneratedFits();localStorage.setItem(K,JSON.stringify([{name:name,data:b64,time:Date.now()}].concat(a.filter(function(x){return x.name!==name;})).slice(0,3)));}catch(e){}}
   };
@@ -654,16 +653,16 @@
         function saveAccount(token, uid, phone) {
             if (token) localStorage.setItem(LS_TOKEN, token);
             if (uid) localStorage.setItem(LS_UID, uid);
-            if (phone) localStorage.setItem(LS_PHONE, phone);
-            fillUploadToken();
+            if (phone !== undefined) localStorage.setItem(LS_PHONE, phone);
+            fillUploadToken(true);
             renderAccount();
         }
 
-        function fillUploadToken() {
+        function fillUploadToken(force = false) {
             const t = document.getElementById('upToken');
             const u = document.getElementById('upUid');
-            if (t && !t.value) t.value = localStorage.getItem(LS_TOKEN) || '';
-            if (u && !u.value) u.value = localStorage.getItem(LS_UID) || '';
+            if (t && (force || !t.value)) t.value = localStorage.getItem(LS_TOKEN) || '';
+            if (u && (force || !u.value)) u.value = localStorage.getItem(LS_UID) || '';
         }
 
         function renderAccount() {
@@ -676,9 +675,9 @@
                 el.textContent = '未登录。登录后上传会直接用这个账号。';
                 return;
             }
-            el.innerHTML = '已登录' + (phone ? '：' + phone : '') +
-                '<br>uid：' + (uid || '（无）') +
-                '<br>Token：' + token.slice(0, 10) + '… （约 2 小时有效，失效会自动续签）';
+            el.innerHTML = '已登录' + (phone ? '：' + escapeHtml(phone) : '') +
+                '<br>uid：' + escapeHtml(uid || '（无）') +
+                '<br>Token：' + escapeHtml(token.slice(0, 10)) + '… （约 2 小时有效，失效会自动续签）';
         }
 
         async function loginByPwd() {
@@ -781,7 +780,8 @@
                 const reader = new FileReader();
                 reader.onload = () => {
                     const s = String(reader.result || '');
-                    resolve(s.slice(s.indexOf('base64,') + 7));
+                    const idx = s.indexOf('base64,');
+                    resolve(idx >= 0 ? s.slice(idx + 7) : s);
                 };
                 reader.onerror = () => reject(new Error('读取失败：' + file.name));
                 reader.readAsDataURL(file);
@@ -789,7 +789,9 @@
         }
 
         // ===== 上传 =====
+        let codoonUploading = false;
         async function uploadFiles() {
+            if (codoonUploading) return;
             const token = (document.getElementById('upToken').value || '').trim();
             const uid = (document.getElementById('upUid').value || '').trim();
             const cadenceRaw = document.getElementById('upCadence').value;
@@ -807,23 +809,26 @@
                 showStatus('status4', '请先选择要上传的文件', 'error');
                 return;
             }
+            codoonUploading = true;
+            const progWrap = document.getElementById('progressContainer4');
+            if (progWrap) progWrap.style.display = 'block';
             setProgress(0);
             showStatus('status4', '正在读取文件...', 'info');
             const resultsBox = document.getElementById('results4');
             resultsBox.style.display = 'none';
-            const files = [];
-            for (const f of pickedFiles) {
-                try {
-                    files.push({ name: f.name, data: await fileToBase64(f) });
-                } catch (e) {
-                    showStatus('status4', e.message, 'error');
-                    return;
-                }
-            }
-            log('log4', '开始上传 ' + files.length + ' 个文件到咕咚...');
-            setProgress(10);
-            showStatus('status4', '正在上传（大文件需要几十秒）...', 'info');
             try {
+                const files = [];
+                for (const f of pickedFiles) {
+                    try {
+                        files.push({ name: f.name, data: await fileToBase64(f) });
+                    } catch (e) {
+                        showStatus('status4', e.message, 'error');
+                        return;
+                    }
+                }
+                log('log4', '开始上传 ' + files.length + ' 个文件到咕咚...');
+                setProgress(10);
+                showStatus('status4', '正在上传（大文件需要几十秒）...', 'info');
                 const res = await codoonApi('/upload', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
@@ -835,8 +840,16 @@
                     showStatus('status4', d.msg || d.error || ('上传失败（HTTP ' + res.status + '）'), 'error');
                     return;
                 }
-                localStorage.setItem(LS_TOKEN, token);
-                localStorage.setItem(LS_UID, uid);
+                const effectiveToken = d.refreshedToken || token;
+                const effectiveUid = d.refreshedUid || uid;
+                localStorage.setItem(LS_TOKEN, effectiveToken);
+                localStorage.setItem(LS_UID, effectiveUid);
+                if (d.refreshedToken) {
+                    const tInput = document.getElementById('upToken');
+                    const uInput = document.getElementById('upUid');
+                    if (tInput) tInput.value = effectiveToken;
+                    if (uInput) uInput.value = effectiveUid;
+                }
                 renderAccount();
                 const rows = Array.isArray(d.results) ? d.results : [];
                 resultsBox.style.display = rows.length ? 'block' : 'none';
@@ -867,11 +880,17 @@
                 rows.forEach(r => {
                     log('log4', (r.ok ? '✓ ' : '✗ ') + (r.name || '') + (r.ok ? (' → route_id ' + (r.routeId || '-')) : (' → ' + (r.msg || ''))));
                 });
-                if (d.success) pickedFiles = [];
+                const okNames = new Set(rows.filter(r => r.ok).map(r => r.name));
+                if (okNames.size > 0) {
+                    pickedFiles = pickedFiles.filter(f => !okNames.has(f.name));
+                }
                 renderFiles();
             } catch (e) {
                 setProgress(0);
                 showStatus('status4', '请求失败：' + (e && e.message ? e.message : e), 'error');
+            } finally {
+                codoonUploading = false;
+                if (progWrap) setTimeout(() => { progWrap.style.display = 'none'; }, 1800);
             }
         }
 
@@ -901,11 +920,6 @@
         renderAccount();
         fillUploadToken();
     </script>
-<nav class="app-nav">
-  <a href="/draw"><span class="nav-ic"><svg class="ft-ic ft-ic-lg" viewBox="0 0 24 24"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z"/><path d="M9 3v15M15 6v15"/></svg></span><span>画路线</span></a>
-  <a href="/m.html"><span class="nav-ic"><svg class="ft-ic ft-ic-lg" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></span><span>Keep</span></a>
-  <a href="/codoon-upload.html" class="on"><span class="nav-ic"><svg class="ft-ic ft-ic-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3 6.3-2.1z"/></svg></span><span>咕咚</span></a>
-</nav>
 <script>
 (function(){
   var isMobileEnv = function(){
@@ -917,7 +931,7 @@
       setTimeout(function(){ location.href = '/'; }, 100);
       return;
     }
-    location.href = '/draw';
+    location.href = '/';
   };
   // 日间/夜间模式同步（桌面与移动端双键兼容）
   (function syncCodoonTheme() {

@@ -101,7 +101,12 @@ pub fn jitter_value(
     } else {
         num
     };
-    val = val.clamp(min_val, max_val);
+    let (lo, hi) = if min_val <= max_val {
+        (min_val, max_val)
+    } else {
+        (max_val, min_val)
+    };
+    val = val.clamp(lo, hi);
     Some(val)
 }
 
@@ -126,7 +131,12 @@ pub fn jitter_up(
     } else {
         num
     };
-    val = val.clamp(min_val, max_val);
+    let (lo, hi) = if min_val <= max_val {
+        (min_val, max_val)
+    } else {
+        (max_val, min_val)
+    };
+    val = val.clamp(lo, hi);
     Some(val)
 }
 
@@ -375,11 +385,7 @@ fn compute_samples(
     let block_count = (raw_block_count.round().max(1.0) as usize)
         .max(auto_blocks)
         .clamp(1, 60);
-    let step_amp = if pace_sec_per_km > 0.0 {
-        (jit_sec / pace_sec_per_km).max(0.06)
-    } else {
-        0.06
-    };
+    let step_amp = (jit_sec / effective_pace).clamp(0.06, 0.45);
     let mut block_offsets = Vec::with_capacity(block_count);
     for _ in 0..block_count {
         let sign = if rng.next_f64() < 0.5 { -1.0 } else { 1.0 };
@@ -512,6 +518,14 @@ pub fn simulate_run_with_rng(req: &SimRequest, rng: &mut FastRng) -> Result<SimR
         .as_deref()
         .filter(|p| p.len() >= 2)
         .ok_or_else(|| FitToolError::bad_request("缺少参数：需要 startTime、至少两个轨迹点 points"))?;
+    if points.iter().any(|p| {
+        !p.lat.is_finite()
+            || !p.lng.is_finite()
+            || !(-90.0..=90.0).contains(&p.lat)
+            || !(-180.0..=180.0).contains(&p.lng)
+    }) {
+        return Err(FitToolError::bad_request("轨迹点包含无效或越界的经纬度坐标"));
+    }
 
     let start_dt = DateTime::parse_from_rfc3339(start_time_str)
         .map(|dt| dt.with_timezone(&Utc))
@@ -535,12 +549,20 @@ pub fn simulate_run_with_rng(req: &SimRequest, rng: &mut FastRng) -> Result<SimR
         .pace_seconds_per_km
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(420.0);
-    let hr_rest = req.hr_rest.filter(|v| v.is_finite()).unwrap_or(60.0);
-    let hr_max = req.hr_max.filter(|v| v.is_finite()).unwrap_or(180.0).max(hr_rest + 10.0);
+    let hr_rest = req
+        .hr_rest
+        .filter(|v| v.is_finite())
+        .unwrap_or(60.0)
+        .clamp(30.0, 200.0);
+    let hr_max = req
+        .hr_max
+        .filter(|v| v.is_finite())
+        .unwrap_or(180.0)
+        .clamp(hr_rest + 10.0, 240.0);
     let base_laps = normalize_laps(req.lap_count, 1.0);
 
     let eff_distance_km = jitter_up(rng, req.target_distance_km, req.target_distance_km_jitter, 0.2, 200.0);
-    let eff_avg_hr = jitter_value(rng, req.target_avg_hr, req.target_avg_hr_jitter, 70.0, hr_max);
+    let eff_avg_hr = jitter_value(rng, req.target_avg_hr, req.target_avg_hr_jitter, 70.0_f64.min(hr_max), hr_max);
     let eff_cadence = jitter_value(rng, req.target_cadence, req.target_cadence_jitter, 120.0, 230.0);
     let eff_ascent = jitter_up(rng, req.ascent_meters, req.ascent_meters_jitter, 0.0, 5000.0);
     let eff_power = jitter_value(rng, req.avg_power_w, req.avg_power_w_jitter, 30.0, 900.0);
@@ -579,7 +601,7 @@ pub fn simulate_run_with_rng(req: &SimRequest, rng: &mut FastRng) -> Result<SimR
         total_distance_meters += haversine_distance(w[0].lat, w[0].lng, w[1].lat, w[1].lng);
         cum_distances.push(total_distance_meters);
     }
-    if total_distance_meters <= 0.0 {
+    if !total_distance_meters.is_finite() || total_distance_meters <= 0.0 {
         return Err(FitToolError::bad_request("轨迹距离为 0，请绘制更长的路线"));
     }
 

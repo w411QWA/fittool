@@ -31,11 +31,13 @@ export function initLocation(ctx) {
   }
 
   function setLocating(loading) {
-    if (!getLocationBtn) return;
-    getLocationBtn.disabled = loading;
-    const span = getLocationBtn.querySelector("span");
-    if (span) span.textContent = loading ? "扫描定位中..." : "本机定位";
-    else getLocationBtn.textContent = loading ? "扫描定位中..." : "本机定位";
+    if (getLocationBtn) {
+      getLocationBtn.disabled = loading;
+      const span = getLocationBtn.querySelector("span");
+      if (span) span.textContent = loading ? "扫描定位中..." : "本机定位";
+      else getLocationBtn.textContent = loading ? "扫描定位中..." : "本机定位";
+    }
+    if (tbLocateBtn) tbLocateBtn.disabled = loading;
   }
 
   function showLocationMarker(wgsLat, wgsLon, popupHtml, zoom, accMeters = null) {
@@ -336,6 +338,9 @@ export function initLocation(ctx) {
     }
   });
 
+  let searchReqSeq = 0;
+  let searchAbort = null;
+
   async function searchAddress() {
     const input = document.getElementById("addrSearch");
     const resultsEl = document.getElementById("addrResults");
@@ -360,16 +365,21 @@ export function initLocation(ctx) {
       }
     }
 
+    if (searchAbort) searchAbort.abort();
+    const mySeq = ++searchReqSeq;
     resultsEl.innerHTML = '<div class="addr-item addr-loading">搜索中…</div>';
     const ac = new AbortController();
+    searchAbort = ac;
     const timer = setTimeout(() => ac.abort(), 10000);
 
     try {
       const resp = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`, {
         signal: ac.signal,
       });
+      if (mySeq !== searchReqSeq) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
+      if (mySeq !== searchReqSeq) return;
       const features = data.features || [];
       if (!features.length) {
         resultsEl.innerHTML = '<div class="addr-item">没有找到结果，换个关键词试试</div>';
@@ -395,7 +405,8 @@ export function initLocation(ctx) {
         });
         resultsEl.appendChild(item);
       }
-    } catch {
+    } catch (e) {
+      if (mySeq !== searchReqSeq || (e && e.name === "AbortError")) return;
       resultsEl.innerHTML = '<div class="addr-item">地址搜索服务暂不可用</div>';
     } finally {
       clearTimeout(timer);
@@ -428,6 +439,7 @@ export function initLocation(ctx) {
   let activeSession = null;
   let pollTimer = null;
   let lastAppliedSeq = 0;
+  let phoneModalGen = 0;
 
   function stopPhonePoll() {
     if (pollTimer) {
@@ -437,6 +449,7 @@ export function initLocation(ctx) {
   }
 
   function closePhoneModal() {
+    phoneModalGen++;
     stopPhonePoll();
     if (plModal) plModal.style.display = "none";
   }
@@ -502,6 +515,7 @@ export function initLocation(ctx) {
 
   async function openPhoneModal() {
     if (!plModal) return;
+    const myGen = ++phoneModalGen;
     plModal.style.display = "flex";
     stopPhonePoll();
 
@@ -521,8 +535,10 @@ export function initLocation(ctx) {
 
     try {
       const resp = await fetch("/api/phone-locate/session", { method: "POST" });
+      if (myGen !== phoneModalGen) return;
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
+      if (myGen !== phoneModalGen) return;
       activeSession = data;
 
       if (plQrBox) {
@@ -542,10 +558,11 @@ export function initLocation(ctx) {
         }
         plIpRow.style.display = ips.length > 1 ? "flex" : "none";
       }
-      if (data.sid) {
+      if (data.sid && myGen === phoneModalGen) {
         startPhonePoll(data.sid);
       }
     } catch {
+      if (myGen !== phoneModalGen) return;
       if (plQrBox) {
         plQrBox.textContent = "局域网服务启动失败，可使用下方手动坐标输入功能";
       }

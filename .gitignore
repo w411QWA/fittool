@@ -38,3 +38,4 @@ fittool-mobile/ios/DerivedData/
 # Rust build artifacts & generated WASM binary
 fittool-rust/target/
 fittool-mobile/src/fittool_wasm.wasm
+fittool-mobile/www/js/fittool_wasm.wasm

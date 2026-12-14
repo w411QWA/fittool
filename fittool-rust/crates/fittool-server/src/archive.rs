@@ -3,6 +3,26 @@ use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Timelike};
 use fittool_core::geo::{haversine_distance, LatLng};
 use fittool_core::zip_util::{unzip_buffer, zip_store, ZipEntry};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+static ZIP_ARCHIVE_LOCK: Mutex<()> = Mutex::new(());
+
+fn write_file_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = target.with_extension(format!("tmp.{}.{nanos}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    if std::fs::rename(&tmp, target).is_err() {
+        let _ = std::fs::remove_file(target);
+        if let Err(err) = std::fs::rename(&tmp, target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+    }
+    Ok(())
+}
 
 pub fn classify_distance(distance_meters: f64) -> String {
     let km = ((distance_meters / 1000.0).floor() as i64).max(2);
@@ -74,8 +94,9 @@ pub fn archive_fit_file(
     let week = week_folder(start_dt);
 
     if save_mode == Some("zip") {
+        let _lock = ZIP_ARCHIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(&root_dir).ok()?;
-        let zip_path = root_dir.join("FitTool-导出.zip");
+        let zip_path = root_dir.join("PaceLab-导出.zip");
         let mut entries = if zip_path.exists() {
             std::fs::read(&zip_path)
                 .ok()
@@ -90,14 +111,20 @@ pub fn archive_fit_file(
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("run");
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("fit");
             let hhmm = format!("{:02}{:02}", start_dt.hour(), start_dt.minute());
-            entry_name = format!("{campus}/{dist_folder}/{week}/{stem}_{hhmm}.{ext}");
+            let mut candidate = format!("{campus}/{dist_folder}/{week}/{stem}_{hhmm}.{ext}");
+            let mut seq = 2u32;
+            while entries.iter().any(|e| e.name == candidate) {
+                candidate = format!("{campus}/{dist_folder}/{week}/{stem}_{hhmm}_{seq}.{ext}");
+                seq += 1;
+            }
+            entry_name = candidate;
         }
         entries.push(ZipEntry {
             name: entry_name,
             data: buffer.to_vec(),
         });
         let zipped = zip_store(&entries);
-        std::fs::write(&zip_path, zipped).ok()?;
+        write_file_atomic(&zip_path, &zipped).ok()?;
         return Some(zip_path.to_string_lossy().into_owned());
     }
 
@@ -109,8 +136,14 @@ pub fn archive_fit_file(
         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("run");
         let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("fit");
         let hhmm = format!("{:02}{:02}", start_dt.hour(), start_dt.minute());
-        file_path = target_dir.join(format!("{stem}_{hhmm}.{ext}"));
+        let mut candidate = target_dir.join(format!("{stem}_{hhmm}.{ext}"));
+        let mut seq = 2u32;
+        while candidate.exists() {
+            candidate = target_dir.join(format!("{stem}_{hhmm}_{seq}.{ext}"));
+            seq += 1;
+        }
+        file_path = candidate;
     }
-    std::fs::write(&file_path, buffer).ok()?;
+    write_file_atomic(&file_path, buffer).ok()?;
     Some(file_path.to_string_lossy().into_owned())
 }

@@ -10,7 +10,7 @@ use tao::window::{Icon as TaoIcon, Window, WindowBuilder, WindowId};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon as TrayIconImg, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use url::Url;
-use wry::{WebView, WebViewBuilder};
+use wry::{WebContext, WebView, WebViewBuilder};
 
 const EMBEDDED_ICO: &[u8] = include_bytes!("../../../public/icon.ico");
 
@@ -170,13 +170,24 @@ fn focus_window(win: &Window) {
     win.set_focus();
 }
 
+fn webview_data_dir() -> PathBuf {
+    let dir = dirs::data_local_dir()
+        .or_else(dirs::data_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("PaceLab")
+        .join("WebView2");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn build_webview(
     window: &Window,
     url: &str,
     proxy: EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
 ) -> wry::Result<WebView> {
     let downloads_dir = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
-    WebViewBuilder::new()
+    WebViewBuilder::with_web_context(web_context)
         .with_url(url)
         .with_new_window_req_handler(move |req_url| {
             let _ = proxy.send_event(UserEvent::OpenUrl(req_url));
@@ -250,6 +261,7 @@ fn spawn_secondary_window(
     target: &EventLoopWindowTarget<UserEvent>,
     spec: &SecondarySpec,
     proxy: EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
 ) -> Option<ManagedWindow> {
     let mut wb = WindowBuilder::new()
         .with_title(&spec.title)
@@ -259,7 +271,7 @@ fn spawn_secondary_window(
         wb = wb.with_window_icon(Some(ic));
     }
     let window = wb.build(target).ok()?;
-    let webview = build_webview(&window, &spec.url, proxy).ok()?;
+    let webview = build_webview(&window, &spec.url, proxy, web_context).ok()?;
     Some(ManagedWindow {
         window,
         webview,
@@ -317,11 +329,12 @@ fn main() {
     if let Some(ic) = make_tao_icon() {
         main_wb = main_wb.with_window_icon(Some(ic));
     }
+    let mut web_context = WebContext::new(Some(webview_data_dir()));
     let main_window = main_wb.build(&event_loop).expect("create main window");
     let main_id = main_window.id();
     let main_url = format!("http://127.0.0.1:{server_port}/");
-    let _main_webview =
-        build_webview(&main_window, &main_url, proxy.clone()).expect("create main webview");
+    let _main_webview = build_webview(&main_window, &main_url, proxy.clone(), &mut web_context)
+        .expect("create main webview");
 
     let mut main_visible = true;
     let mut tray: Option<TrayIcon> = None;
@@ -358,7 +371,9 @@ fn main() {
                                 return;
                             }
                         }
-                        if let Some(child) = spawn_secondary_window(target, &spec, proxy.clone()) {
+                        if let Some(child) =
+                            spawn_secondary_window(target, &spec, proxy.clone(), &mut web_context)
+                        {
                             let wid = child.window.id();
                             key_to_id.insert(spec.key.clone(), wid);
                             children.insert(wid, child);

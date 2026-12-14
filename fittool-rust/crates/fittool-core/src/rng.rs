@@ -34,8 +34,10 @@ pub fn fill_secure_random(buf: &mut [u8]) {
         if getrandom::getrandom(buf).is_ok() {
             return;
         }
-        // Unreachable on supported OSes, safe fallback just in case
-        let mut rng = FastRng::from_entropy();
+        // Unreachable on supported OSes, safe non-recursive fallback just in case
+        let seed = FALLBACK_SEED.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed)
+            ^ (now_unix_ms() as u64);
+        let mut rng = FastRng::new(seed);
         for b in buf.iter_mut() {
             *b = (rng.next_u64() & 0xff) as u8;
         }

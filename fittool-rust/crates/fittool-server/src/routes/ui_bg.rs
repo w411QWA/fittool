@@ -84,8 +84,12 @@ async fn ui_bg_image(State(state): State<Arc<AppState>>) -> Response {
     let img_path = state.config.ui_bg_dir.join("ui-bg.png");
     match tokio::fs::read(&img_path).await {
         Ok(bytes) => {
-            let ct = if bytes.starts_with(&[0xff, 0xd8]) {
+            let ct = if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
                 "image/jpeg"
+            } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                "image/webp"
+            } else if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+                "image/gif"
             } else {
                 "image/png"
             };

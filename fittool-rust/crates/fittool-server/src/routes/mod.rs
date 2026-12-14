@@ -18,6 +18,6 @@ pub fn is_loopback_addr(addr: Option<ConnectInfo<SocketAddr>>) -> bool {
                     || v6.to_ipv4_mapped().map(|v4| v4.is_loopback()).unwrap_or(false)
             }
         },
-        None => true,
+        None => false,
     }
 }

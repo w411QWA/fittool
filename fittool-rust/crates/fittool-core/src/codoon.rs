@@ -107,7 +107,7 @@ pub fn build_token_request(query_str: &str) -> Result<(String, BTreeMap<String, 
     pairs.sort_by(|a, b| a.0.cmp(b.0));
     let sorted_query = pairs
         .iter()
-        .map(|(k, v)| format!("{k}={}", percent_encode_component(v)))
+        .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("&");
 
@@ -182,69 +182,54 @@ fn sub_signature(buf: &[u8], uid: &str) -> String {
     B64_STD.encode(out)
 }
 
-// ---------- Protobuf wire helpers ----------
-fn varint(mut v: u64) -> Vec<u8> {
-    let mut out = Vec::new();
+// ---------- Protobuf wire helpers (zero-allocation direct writers) ----------
+fn write_varint(out: &mut Vec<u8>, mut v: u64) {
     while v > 127 {
         out.push(((v & 0x7f) as u8) | 0x80);
         v >>= 7;
     }
     out.push((v & 0x7f) as u8);
-    out
 }
 
-fn pb_tag(field: u64, wire: u64) -> Vec<u8> {
-    varint((field << 3) | wire)
+#[inline]
+fn write_pb_tag(out: &mut Vec<u8>, field: u64, wire: u64) {
+    write_varint(out, (field << 3) | wire);
 }
 
-fn pb_str(field: u64, s: &str) -> Vec<u8> {
-    let mut out = pb_tag(field, 2);
-    out.extend_from_slice(&varint(s.len() as u64));
+fn write_pb_str(out: &mut Vec<u8>, field: u64, s: &str) {
+    write_pb_tag(out, field, 2);
+    write_varint(out, s.len() as u64);
     out.extend_from_slice(s.as_bytes());
-    out
 }
 
-fn pb_int(field: u64, num: i64) -> Vec<u8> {
+fn write_pb_int(out: &mut Vec<u8>, field: u64, num: i64) {
     if num == 0 {
-        return Vec::new();
+        return;
     }
-    let mut out = pb_tag(field, 0);
-    out.extend_from_slice(&varint(num as u64));
-    out
+    write_pb_tag(out, field, 0);
+    write_varint(out, num as u64);
 }
 
-fn pb_bool(field: u64, flag: bool) -> Vec<u8> {
+fn write_pb_bool(out: &mut Vec<u8>, field: u64, flag: bool) {
     if !flag {
-        return Vec::new();
+        return;
     }
-    let mut out = pb_tag(field, 0);
+    write_pb_tag(out, field, 0);
     out.push(1);
-    out
 }
 
-fn pb_double(field: u64, num: f64) -> Vec<u8> {
+fn write_pb_double(out: &mut Vec<u8>, field: u64, num: f64) {
     if num == 0.0 {
-        return Vec::new();
+        return;
     }
-    let mut out = pb_tag(field, 1);
+    write_pb_tag(out, field, 1);
     out.extend_from_slice(&num.to_le_bytes());
-    out
 }
 
-fn pb_msg(field: u64, buf: &[u8]) -> Vec<u8> {
-    let mut out = pb_tag(field, 2);
-    out.extend_from_slice(&varint(buf.len() as u64));
+fn write_pb_msg(out: &mut Vec<u8>, field: u64, buf: &[u8]) {
+    write_pb_tag(out, field, 2);
+    write_varint(out, buf.len() as u64);
     out.extend_from_slice(buf);
-    out
-}
-
-fn pb_cat(parts: &[Vec<u8>]) -> Vec<u8> {
-    let total: usize = parts.iter().map(Vec::len).sum();
-    let mut out = Vec::with_capacity(total);
-    for p in parts {
-        out.extend_from_slice(p);
-    }
-    out
 }
 
 pub fn fmt_time_local(ms: i64) -> String {
@@ -308,6 +293,10 @@ fn parse_iso_ms(s: &str) -> Option<i64> {
         .ok()
 }
 
+fn valid_lat_lng(lat: f64, lng: f64) -> bool {
+    lat.is_finite() && lng.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng)
+}
+
 fn parse_gpx(xml: &str) -> Vec<RawSample> {
     let mut pts = Vec::new();
     let mut rest = xml;
@@ -315,30 +304,38 @@ fn parse_gpx(xml: &str) -> Vec<RawSample> {
         let after = &rest[pos..];
         let Some(gt) = after.find('>') else { break };
         let header = &after[..gt];
-        let Some(end) = after.find("</trkpt>") else { break };
-        let body = &after[gt + 1..end];
+        let after_gt = &after[gt + 1..];
+        let (body, next_rest) = if header.trim_end().ends_with('/') {
+            ("", after_gt)
+        } else {
+            let Some(rel_end) = after_gt.find("</trkpt>") else { break };
+            (&after_gt[..rel_end], &after_gt[rel_end + 8..])
+        };
         if let (Some(lat_s), Some(lon_s)) = (extract_attr(header, "lat"), extract_attr(header, "lon")) {
             if let (Ok(lat), Ok(lng)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) {
-                let ele = extract_tag(body, "ele")
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .unwrap_or(0.0);
-                let ms = extract_tag(body, "time").and_then(parse_iso_ms);
-                let hr = extract_tag(body, "hr")
-                    .or_else(|| extract_tag(body, "gpxtpx:hr"))
-                    .or_else(|| extract_tag(body, "ns3:hr"))
-                    .and_then(|v| v.parse::<u8>().ok())
-                    .unwrap_or(0);
-                pts.push(RawSample {
-                    lat,
-                    lng,
-                    ele,
-                    ms,
-                    dist: None,
-                    hr,
-                });
+                if valid_lat_lng(lat, lng) {
+                    let ele = extract_tag(body, "ele")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                    let ms = extract_tag(body, "time").and_then(parse_iso_ms);
+                    let hr = extract_tag(body, "hr")
+                        .or_else(|| extract_tag(body, "gpxtpx:hr"))
+                        .or_else(|| extract_tag(body, "ns3:hr"))
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .unwrap_or(0);
+                    pts.push(RawSample {
+                        lat,
+                        lng,
+                        ele,
+                        ms,
+                        dist: None,
+                        hr,
+                    });
+                }
             }
         }
-        rest = &after[end + 8..];
+        rest = next_rest;
     }
     pts
 }
@@ -355,23 +352,28 @@ fn parse_tcx(xml: &str) -> Vec<RawSample> {
             extract_tag(body, "LongitudeDegrees"),
         ) {
             if let (Ok(lat), Ok(lng)) = (lat_s.parse::<f64>(), lng_s.parse::<f64>()) {
-                let ele = extract_tag(body, "AltitudeMeters")
-                    .and_then(|v| v.parse::<f64>().ok())
-                    .unwrap_or(0.0);
-                let ms = extract_tag(body, "Time").and_then(parse_iso_ms);
-                let dist = extract_tag(body, "DistanceMeters").and_then(|v| v.parse::<f64>().ok());
-                let hr = extract_tag(body, "HeartRateBpm")
-                    .and_then(|sub| extract_tag(sub, "Value"))
-                    .and_then(|v| v.parse::<u8>().ok())
-                    .unwrap_or(0);
-                pts.push(RawSample {
-                    lat,
-                    lng,
-                    ele,
-                    ms,
-                    dist,
-                    hr,
-                });
+                if valid_lat_lng(lat, lng) {
+                    let ele = extract_tag(body, "AltitudeMeters")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                    let ms = extract_tag(body, "Time").and_then(parse_iso_ms);
+                    let dist = extract_tag(body, "DistanceMeters")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite());
+                    let hr = extract_tag(body, "HeartRateBpm")
+                        .and_then(|sub| extract_tag(sub, "Value"))
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .unwrap_or(0);
+                    pts.push(RawSample {
+                        lat,
+                        lng,
+                        ele,
+                        ms,
+                        dist,
+                        hr,
+                    });
+                }
             }
         }
         rest = &after[end + 13..];
@@ -404,15 +406,16 @@ fn parse_fit_samples(buf: &[u8]) -> Result<Vec<RawSample>> {
 }
 
 fn normalize_samples(raw: &[RawSample], override_start: Option<i64>) -> NormTrack {
-    let start_ms = override_start
-        .or(raw[0].ms)
-        .unwrap_or_else(now_unix_ms);
+    let orig_start = raw[0]
+        .ms
+        .unwrap_or_else(|| override_start.unwrap_or_else(now_unix_ms));
+    let start_ms = override_start.unwrap_or(orig_start);
     let mut pts = Vec::with_capacity(raw.len());
     let mut cum_dist = 0.0f64;
     let mut prev_time: Option<f64> = None;
 
     for (i, s) in raw.iter().enumerate() {
-        let t = (s.ms.unwrap_or(start_ms) - start_ms) as f64 / 1000.0;
+        let t = ((s.ms.unwrap_or(orig_start) - orig_start) as f64 / 1000.0).max(0.0);
         let dist = if let Some(d) = s.dist.filter(|v| v.is_finite()) {
             d
         } else if i == 0 {
@@ -490,49 +493,49 @@ fn brotli_compress(data: &[u8]) -> Result<Vec<u8>> {
 fn build_pb(route_obj: &Value, opts: &CodoonBuildOpts) -> Vec<u8> {
     let start_ms = route_obj["StartDateTime"].as_i64().unwrap_or(0);
     let end_ms = route_obj["EndDateTime"].as_i64().unwrap_or(start_ms);
-    let summary_msg = pb_cat(&[
-        pb_int(1, opts.sport.max(1) as i64),
-        pb_bool(2, route_obj["is_in_room"].as_i64().unwrap_or(0) != 0),
-        pb_str(3, &fmt_time_local(start_ms)),
-        pb_str(4, &fmt_time_local(start_ms)),
-        pb_str(5, &fmt_time_local(end_ms)),
-        pb_double(6, route_obj["TotalTime"].as_f64().unwrap_or(0.0)),
-        pb_double(7, route_obj["total_length"].as_f64().unwrap_or(0.0)),
-        pb_double(8, route_obj["total_calories"].as_f64().unwrap_or(0.0)),
-        pb_double(9, route_obj["MaxToPreviousSpeed"].as_f64().unwrap_or(0.0)),
-        pb_double(10, route_obj["AverageSpeed"].as_f64().unwrap_or(0.0)),
-        pb_double(12, route_obj["IncreasedAltitude"].as_f64().unwrap_or(0.0)),
-        pb_double(13, route_obj["MaxAltitude"].as_f64().unwrap_or(0.0)),
-        pb_double(15, route_obj["ClimbingAltitude"].as_f64().unwrap_or(0.0)),
-        pb_double(20, route_obj["half_marathon"].as_f64().unwrap_or(0.0)),
-        pb_double(21, route_obj["marathon"].as_f64().unwrap_or(0.0)),
-        pb_int(18, route_obj["average_step_cadence"].as_i64().unwrap_or(0)),
-        pb_double(19, route_obj["average_step_stride"].as_f64().unwrap_or(0.0)),
-        pb_int(22, route_obj["total_step"].as_i64().unwrap_or(0)),
-        pb_int(23, route_obj["max_step_cadence"].as_i64().unwrap_or(0)),
-        pb_double(24, route_obj["average_temperature"].as_f64().unwrap_or(18.0)),
-    ]);
+    let start_str = fmt_time_local(start_ms);
+    let end_str = fmt_time_local(end_ms);
 
-    let mut body_parts = vec![pb_msg(1, &summary_msg)];
+    let mut scratch = Vec::with_capacity(256);
+    write_pb_int(&mut scratch, 1, opts.sport.max(1) as i64);
+    write_pb_bool(&mut scratch, 2, route_obj["is_in_room"].as_i64().unwrap_or(0) != 0);
+    write_pb_str(&mut scratch, 3, &start_str);
+    write_pb_str(&mut scratch, 4, &start_str);
+    write_pb_str(&mut scratch, 5, &end_str);
+    write_pb_double(&mut scratch, 6, route_obj["TotalTime"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 7, route_obj["total_length"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 8, route_obj["total_calories"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 9, route_obj["MaxToPreviousSpeed"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 10, route_obj["AverageSpeed"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 12, route_obj["IncreasedAltitude"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 13, route_obj["MaxAltitude"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 15, route_obj["ClimbingAltitude"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 20, route_obj["half_marathon"].as_f64().unwrap_or(0.0));
+    write_pb_double(&mut scratch, 21, route_obj["marathon"].as_f64().unwrap_or(0.0));
+    write_pb_int(&mut scratch, 18, route_obj["average_step_cadence"].as_i64().unwrap_or(0));
+    write_pb_double(&mut scratch, 19, route_obj["average_step_stride"].as_f64().unwrap_or(0.0));
+    write_pb_int(&mut scratch, 22, route_obj["total_step"].as_i64().unwrap_or(0));
+    write_pb_int(&mut scratch, 23, route_obj["max_step_cadence"].as_i64().unwrap_or(0));
+    write_pb_double(&mut scratch, 24, route_obj["average_temperature"].as_f64().unwrap_or(18.0));
+
     let empty_pts = Vec::new();
     let points = route_obj["points"].as_array().unwrap_or(&empty_pts);
+    let mut body = Vec::with_capacity(scratch.len() + points.len() * 112);
+    write_pb_msg(&mut body, 1, &scratch);
 
     for pt in points {
         let t = pt["tostartcostTime"].as_f64().unwrap_or(0.0);
         let pt_ms = start_ms + (t * 1000.0).round() as i64;
-        body_parts.push(pb_msg(
-            2,
-            &pb_cat(&[
-                pb_str(1, &fmt_time_local(pt_ms)),
-                pb_double(2, pt["latitude"].as_f64().unwrap_or(0.0)),
-                pb_double(3, pt["longitude"].as_f64().unwrap_or(0.0)),
-                pb_double(4, pt["elevation"].as_f64().unwrap_or(0.0)),
-                pb_double(5, pt["hAccuracy"].as_f64().unwrap_or(5.0)),
-                pb_int(7, pt["type"].as_i64().unwrap_or(0)),
-                pb_double(8, pt["tostartdistance"].as_f64().unwrap_or(0.0)),
-                pb_double(9, t),
-            ]),
-        ));
+        scratch.clear();
+        write_pb_str(&mut scratch, 1, &fmt_time_local(pt_ms));
+        write_pb_double(&mut scratch, 2, pt["latitude"].as_f64().unwrap_or(0.0));
+        write_pb_double(&mut scratch, 3, pt["longitude"].as_f64().unwrap_or(0.0));
+        write_pb_double(&mut scratch, 4, pt["elevation"].as_f64().unwrap_or(0.0));
+        write_pb_double(&mut scratch, 5, pt["hAccuracy"].as_f64().unwrap_or(5.0));
+        write_pb_int(&mut scratch, 7, pt["type"].as_i64().unwrap_or(0));
+        write_pb_double(&mut scratch, 8, pt["tostartdistance"].as_f64().unwrap_or(0.0));
+        write_pb_double(&mut scratch, 9, t);
+        write_pb_msg(&mut body, 2, &scratch);
     }
 
     if opts.cadence > 0 {
@@ -545,51 +548,49 @@ fn build_pb(route_obj: &Value, opts: &CodoonBuildOpts) -> Vec<u8> {
             };
             let dt = (cur_t - prev_t).max(0.0);
             let steps = ((opts.cadence as f64 / 60.0) * dt).round() as i64;
-            body_parts.push(pb_msg(
-                5,
-                &pb_cat(&[
-                    pb_double(1, cur_t),
-                    pb_int(2, steps),
-                    pb_double(3, pt["tostartdistance"].as_f64().unwrap_or(0.0)),
-                ]),
-            ));
+            scratch.clear();
+            write_pb_double(&mut scratch, 1, cur_t);
+            write_pb_int(&mut scratch, 2, steps);
+            write_pb_double(&mut scratch, 3, pt["tostartdistance"].as_f64().unwrap_or(0.0));
+            write_pb_msg(&mut body, 5, &scratch);
         }
     }
 
     if let Some(hrs) = route_obj["heartrates"].as_array() {
         for h in hrs {
-            body_parts.push(pb_msg(
-                4,
-                &pb_cat(&[
-                    pb_double(1, h["t"].as_f64().unwrap_or(0.0)),
-                    pb_int(2, h["bpm"].as_i64().unwrap_or(0)),
-                ]),
-            ));
+            scratch.clear();
+            write_pb_double(&mut scratch, 1, h["t"].as_f64().unwrap_or(0.0));
+            write_pb_int(&mut scratch, 2, h["bpm"].as_i64().unwrap_or(0));
+            write_pb_msg(&mut body, 4, &scratch);
         }
     }
 
-    let client_info = pb_cat(&[
-        pb_str(1, "10.82.3"),
-        pb_str(2, "10.82.3"),
-        pb_str(3, "10.82.3"),
-        pb_str(4, "5710"),
-        pb_str(5, ""),
-        pb_str(6, ""),
-        pb_str(7, "武汉"),
-        pb_msg(8, &pb_str(1, &opts.uid)),
-        pb_msg(
-            9,
-            &pb_cat(&[
-                pb_str(1, "vivo"),
-                pb_str(2, "V2364A"),
-                pb_str(3, "V2364A"),
-                pb_str(4, "Android 15"),
-            ]),
-        ),
-        pb_str(10, &fmt_time_local(now_unix_ms())),
-    ]);
+    let mut uid_msg = Vec::with_capacity(opts.uid.len() + 4);
+    write_pb_str(&mut uid_msg, 1, &opts.uid);
 
-    pb_cat(&[pb_str(1, ""), pb_msg(2, &pb_cat(&body_parts)), pb_msg(5, &client_info)])
+    let mut device_msg = Vec::with_capacity(64);
+    write_pb_str(&mut device_msg, 1, "vivo");
+    write_pb_str(&mut device_msg, 2, "V2364A");
+    write_pb_str(&mut device_msg, 3, "V2364A");
+    write_pb_str(&mut device_msg, 4, "Android 15");
+
+    let mut client_info = Vec::with_capacity(160);
+    write_pb_str(&mut client_info, 1, "10.82.3");
+    write_pb_str(&mut client_info, 2, "10.82.3");
+    write_pb_str(&mut client_info, 3, "10.82.3");
+    write_pb_str(&mut client_info, 4, "5710");
+    write_pb_str(&mut client_info, 5, "");
+    write_pb_str(&mut client_info, 6, "");
+    write_pb_str(&mut client_info, 7, "武汉");
+    write_pb_msg(&mut client_info, 8, &uid_msg);
+    write_pb_msg(&mut client_info, 9, &device_msg);
+    write_pb_str(&mut client_info, 10, &fmt_time_local(now_unix_ms()));
+
+    let mut out = Vec::with_capacity(body.len() + client_info.len() + 32);
+    write_pb_str(&mut out, 1, "");
+    write_pb_msg(&mut out, 2, &body);
+    write_pb_msg(&mut out, 5, &client_info);
+    out
 }
 
 pub fn build_codoon_package(
@@ -614,11 +615,18 @@ pub fn build_codoon_package(
         });
 
     let route_obj: Value = if ext == "json" || ext == "txt" {
-        let parsed: Value = serde_json::from_slice(file_buf)
+        let mut parsed: Value = serde_json::from_slice(file_buf)
             .map_err(|_| FitToolError::bad_request("JSON 轨迹格式无效"))?;
         if parsed.get("points").and_then(Value::as_array).is_some()
             && parsed.get("StartDateTime").is_some()
         {
+            if let Some(new_start) = start_override {
+                let old_start = parsed["StartDateTime"].as_i64().unwrap_or(new_start);
+                let old_end = parsed["EndDateTime"].as_i64().unwrap_or(old_start);
+                let delta = new_start - old_start;
+                parsed["StartDateTime"] = json!(new_start);
+                parsed["EndDateTime"] = json!(old_end + delta);
+            }
             parsed
         } else {
             let arr = if let Some(a) = parsed.as_array() {
@@ -762,20 +770,20 @@ fn samples_to_route_obj(
     // Safe iterative max (fixes Math.max(...points) stack overflow on huge tracks)
     let mut max_speed = 0.0f64;
     let mut climb = 0.0f64;
-    let mut max_elev = 0.0f64;
+    let mut max_elev = norm.pts[0].elev;
     let mut points = Vec::with_capacity(norm.pts.len());
     for (i, p) in norm.pts.iter().enumerate() {
         let spd = round_dp(p.speed, 3);
         if spd > max_speed {
             max_speed = spd;
         }
+        if p.elev > max_elev {
+            max_elev = p.elev;
+        }
         if i > 0 {
             let diff = p.elev - norm.pts[i - 1].elev;
             if diff > 0.0 {
                 climb += diff;
-            }
-            if p.elev > max_elev {
-                max_elev = p.elev;
             }
         }
         points.push(json!({
@@ -932,5 +940,37 @@ mod tests {
         assert_eq!(names, vec!["route_pb_data", "route_data", "raw_data", "meta.json"]);
         assert!(pkg.summary.distance > 0.5);
         assert!(pkg.summary.points >= 3);
+
+        // Regression: overriding start date to a later day must preserve positive duration!
+        let pkg_override = build_codoon_package(
+            "test.fit",
+            &fit,
+            &CodoonBuildOpts {
+                uid: "12345678".into(),
+                sport: 1,
+                cadence: 176,
+                start: Some("2026-12-20T09:30".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(pkg_override.summary.duration, pkg.summary.duration);
+        assert!(pkg_override.summary.start_text.starts_with("2026-12-20T09:30"));
+    }
+
+    #[test]
+    fn codoon_token_request_does_not_double_encode_special_chars() {
+        let q = build_login_query("13800138000", "P@ss+w0rd#1").unwrap();
+        assert!(q.contains("password=P%40ss%2Bw0rd%231"));
+        let (url, hdrs) = build_token_request(&q).unwrap();
+        assert!(url.contains("password=P%40ss%2Bw0rd%231"));
+        assert!(!url.contains("%2540"));
+        assert!(hdrs.contains_key("SignatureV3"));
+    }
+
+    #[test]
+    fn parse_gpx_handles_malformed_tags_without_panicking() {
+        let bad = r#"<gpx><trkpt lat="30.5" </trkpt><trkpt lat="NaN" lon="114.3"></trkpt><trkpt lat="30.5" lon="114.3"/></gpx>"#;
+        let pts = parse_gpx(bad);
+        assert!(pts.len() <= 1);
     }
 }

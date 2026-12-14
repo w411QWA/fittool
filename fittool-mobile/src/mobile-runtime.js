@@ -42,9 +42,18 @@ function base64ToBytes(b64) {
   return out;
 }
 
-function bodyToBase64(body) {
+async function bodyToBase64(body) {
   if (body instanceof Uint8Array) return bytesToBase64(body);
+  if (ArrayBuffer.isView(body)) {
+    return bytesToBase64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+  }
   if (body instanceof ArrayBuffer) return bytesToBase64(new Uint8Array(body));
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+    return bytesToBase64(new TextEncoder().encode(body.toString()));
+  }
+  if (typeof Blob !== "undefined" && body instanceof Blob) {
+    return bytesToBase64(new Uint8Array(await body.arrayBuffer()));
+  }
   if (typeof body === "string") return bytesToBase64(new TextEncoder().encode(body));
   return "";
 }
@@ -57,10 +66,17 @@ async function externalFetch(input, init = {}) {
   if (!IS_NATIVE) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
+    const callerSig = init && init.signal;
+    const onCallerAbort = () => ac.abort();
+    if (callerSig) {
+      if (callerSig.aborted) ac.abort();
+      else callerSig.addEventListener("abort", onCallerAbort, { once: true });
+    }
     try {
       return await rawFetch(input, { ...init, signal: ac.signal });
     } finally {
       clearTimeout(timer);
+      if (callerSig) callerSig.removeEventListener("abort", onCallerAbort);
     }
   }
 
@@ -82,7 +98,7 @@ async function externalFetch(input, init = {}) {
 
   let bodyBase64 = "";
   if (init && init.body !== undefined && init.body !== null) {
-    bodyBase64 = bodyToBase64(init.body);
+    bodyBase64 = await bodyToBase64(init.body);
   }
 
   const res = await FitToolNative.httpRequest({
@@ -93,7 +109,8 @@ async function externalFetch(input, init = {}) {
     timeoutMs,
   });
 
-  const status = Number(res.status) || 200;
+  const rawStatus = Number(res.status);
+  const status = Number.isFinite(rawStatus) && rawStatus > 0 ? rawStatus : 0;
   const respBytes = base64ToBytes(res.bodyBase64 || "");
   const respHeaders = new Headers(res.headers || {});
   const textDec = new TextDecoder();
@@ -453,9 +470,8 @@ async function handleKeepApi(subPath, searchParams, body) {
       if (Date.now() < smsCooldownUntil) {
         return jsonResponse({ ok: false, msg: "请等待 60 秒后再请求 Keep 验证码" });
       }
-      smsCooldownUntil = Date.now() + 60000;
       const normalized = normalizePhone(phone);
-      const client = await new WasmKeepClient(phone).init();
+      const client = await new WasmKeepClient(normalized).init();
       const encBody = await callRust("keep_login_body", {
         countryCode: "86",
         mobile: normalized,
@@ -464,6 +480,7 @@ async function handleKeepApi(subPath, searchParams, body) {
         type: "registerLogin",
       });
       await client.request("POST", "/account/v2/sms", { body: encBody, authenticated: false });
+      smsCooldownUntil = Date.now() + 60000;
       SMS_SENT_AT.set(normalized, Date.now());
       return jsonResponse({ ok: true });
     }
@@ -477,7 +494,7 @@ async function handleKeepApi(subPath, searchParams, body) {
       if (!sentAt || Date.now() - sentAt > 600000) {
         return jsonResponse({ ok: false, msg: "请先获取验证码（该手机号需先在当前窗口点「发送验证码」）" });
       }
-      const client = await new WasmKeepClient(phone).init();
+      const client = await new WasmKeepClient(normalized).init();
       const resp = await client.request("POST", "/account/v3/login/sms", {
         body: {
           androidId: client.deviceId,
@@ -532,12 +549,17 @@ async function handleKeepApi(subPath, searchParams, body) {
       const deleted = [];
       const failed = [];
       for (const id of log_ids) {
+        const cleanId = String(id || "").trim();
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(cleanId)) {
+          failed.push(cleanId);
+          continue;
+        }
         try {
-          const resp = await client.request("PUT", `/pd/v3/runninglog/${String(id)}/stage`);
-          if (resp && resp.ok === true) deleted.push(String(id));
-          else failed.push(String(id));
+          const resp = await client.request("PUT", `/pd/v3/runninglog/${encodeURIComponent(cleanId)}/stage`);
+          if (resp && resp.ok === true) deleted.push(cleanId);
+          else failed.push(cleanId);
         } catch {
-          failed.push(String(id));
+          failed.push(cleanId);
         }
       }
       return jsonResponse({
@@ -629,120 +651,140 @@ async function handleKeepApi(subPath, searchParams, body) {
         }
       }
 
-      updateUploadJob(jid, { total: totalFits, done: 0, name: "解析完成，开始上传", phase: "upload" });
-      const client = await createKeepClientFromToken(client_token);
-      const uploadedEntries = [];
-      let doneFits = 0;
+      try {
+        updateUploadJob(jid, { total: totalFits, done: 0, name: "解析完成，开始上传", phase: "upload" });
+        const client = await createKeepClientFromToken(client_token);
+        const uploadedEntries = [];
+        let doneFits = 0;
 
-      for (const item of parsedFiles) {
-        let uploaded = 0;
-        const starts = [];
-        try {
+        for (const item of parsedFiles) {
+          let uploaded = 0;
+          const starts = [];
+          let itemErr = null;
           for (const fit of item.fitBufs) {
             updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
-            const { payload, startTime } = await callRust("keep_fit_to_payload", {
-              fitBase64: fit.dataBase64,
-              uid: client.uid,
-            });
-            const ok = await client.uploadPayload(payload);
-            doneFits++;
-            updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
-            if (!ok) continue;
-            const startNum = Number(startTime);
-            uploadedEntries.push({ fit: fit.name, start: startNum, payload });
-            starts.push({ fit: fit.name, start: startNum, payload });
-            uploaded++;
-          }
-          results.push({
-            name: item.name,
-            ok: uploaded > 0,
-            uploaded,
-            fits: item.fitBufs.length,
-            starts: starts.map((s) => ({ fit: s.fit, start: s.start })),
-            _payloads: starts,
-            skipped: [],
-            msg: uploaded === 0 ? "Keep 未受理（可能限流），可稍后补传" : undefined,
-          });
-        } catch (err) {
-          results.push({ name: item.name, ok: false, msg: (err && err.message) || "上传失败" });
-        }
-      }
-
-      // 2-second delayed verification + auto-retry (now matching desktop!)
-      let autoRetried = 0;
-      let verifyUnknown = false;
-      if (uploadedEntries.length > 0) {
-        updateUploadJob(jid, { total: totalFits, done: totalFits, name: "等待 2 秒回查 Keep 账号记录…", phase: "verify" });
-        await new Promise((r) => setTimeout(r, 2000));
-        let serverStarts = null;
-        try {
-          serverStarts = await client.fetchServerStarts();
-        } catch {
-          verifyUnknown = true;
-        }
-        if (serverStarts) {
-          const missing = [];
-          for (const r of results) {
-            for (const s of r._payloads || []) {
-              if (!serverStarts.some((t) => Math.abs(t - s.start) <= 5000)) missing.push(s);
-            }
-          }
-          if (missing.length > 0) {
-            updateUploadJob(jid, {
-              total: totalFits,
-              done: totalFits,
-              name: `自动原样补传 ${missing.length} 条未查到的记录…`,
-              phase: "retry",
-            });
-            for (const m of missing) {
-              try {
-                if (await client.uploadPayload(m.payload)) autoRetried++;
-              } catch {
-                // ignore
-              }
-            }
-            await new Promise((r) => setTimeout(r, 2000));
             try {
-              serverStarts = await client.fetchServerStarts();
-            } catch {
-              verifyUnknown = true;
+              const { payload, startTime } = await callRust("keep_fit_to_payload", {
+                fitBase64: fit.dataBase64,
+                uid: client.uid,
+              });
+              const ok = await client.uploadPayload(payload);
+              doneFits++;
+              updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
+              if (!ok) continue;
+              const startNum = Number(startTime);
+              uploadedEntries.push({ fit: fit.name, start: startNum, payload });
+              starts.push({ fit: fit.name, start: startNum, payload });
+              uploaded++;
+            } catch (err) {
+              doneFits++;
+              updateUploadJob(jid, { total: totalFits, done: doneFits, name: fit.name, phase: "upload" });
+              itemErr = (err && err.message) || "上传失败";
+              break;
             }
           }
-          if (!verifyUnknown && serverStarts) {
+          if (itemErr) {
+            results.push({
+              name: item.name,
+              ok: false,
+              uploaded,
+              fits: item.fitBufs.length,
+              starts: starts.map((s) => ({ fit: s.fit, start: s.start })),
+              _payloads: starts,
+              skipped: [],
+              msg: uploaded > 0 ? `已上传 ${uploaded}/${item.fitBufs.length} 条后中断：${itemErr}` : itemErr,
+            });
+          } else {
+            results.push({
+              name: item.name,
+              ok: uploaded > 0,
+              uploaded,
+              fits: item.fitBufs.length,
+              starts: starts.map((s) => ({ fit: s.fit, start: s.start })),
+              _payloads: starts,
+              skipped: [],
+              msg: uploaded === 0 ? "Keep 未受理（可能限流），可稍后补传" : undefined,
+            });
+          }
+        }
+
+        // 2-second delayed verification + auto-retry (now matching desktop!)
+        let autoRetried = 0;
+        let verifyUnknown = false;
+        if (uploadedEntries.length > 0) {
+          updateUploadJob(jid, { total: totalFits, done: totalFits, name: "等待 2 秒回查 Keep 账号记录…", phase: "verify" });
+          await new Promise((r) => setTimeout(r, 2000));
+          let serverStarts = null;
+          try {
+            serverStarts = await client.fetchServerStarts();
+          } catch {
+            verifyUnknown = true;
+          }
+          if (serverStarts) {
+            const missing = [];
             for (const r of results) {
-              if (!r.starts || !r.starts.length) continue;
-              const verified = r.starts.filter((s) =>
-                serverStarts.some((t) => Math.abs(t - s.start) <= 5000)
-              ).length;
-              r.verified = verified;
-              if (verified < r.starts.length) {
-                r.verifyFailed = true;
-                r.msg =
-                  verified === 0
-                    ? "重复导入后账号里仍查不到，请到 Keep 核对"
-                    : `只查到 ${verified}/${r.starts.length} 条，其余请核对后补传`;
+              for (const s of r._payloads || []) {
+                if (!serverStarts.some((t) => Math.abs(t - s.start) <= 5000)) missing.push(s);
+              }
+            }
+            if (missing.length > 0) {
+              updateUploadJob(jid, {
+                total: totalFits,
+                done: totalFits,
+                name: `自动原样补传 ${missing.length} 条未查到的记录…`,
+                phase: "retry",
+              });
+              for (const m of missing) {
+                try {
+                  if (await client.uploadPayload(m.payload)) autoRetried++;
+                } catch {
+                  // ignore
+                }
+              }
+              await new Promise((r) => setTimeout(r, 2000));
+              try {
+                serverStarts = await client.fetchServerStarts();
+              } catch {
+                verifyUnknown = true;
+              }
+            }
+            if (!verifyUnknown && serverStarts) {
+              for (const r of results) {
+                if (!r.starts || !r.starts.length) continue;
+                const verified = r.starts.filter((s) =>
+                  serverStarts.some((t) => Math.abs(t - s.start) <= 5000)
+                ).length;
+                r.verified = verified;
+                if (verified < r.starts.length) {
+                  r.verifyFailed = true;
+                  r.msg =
+                    verified === 0
+                      ? "重复导入后账号里仍查不到，请到 Keep 核对"
+                      : `只查到 ${verified}/${r.starts.length} 条，其余请核对后补传`;
+                }
               }
             }
           }
         }
-      }
 
-      for (const r of results) delete r._payloads;
-      if (jid) setTimeout(() => UPLOAD_JOBS.delete(jid), 30000);
-      const success = results.reduce(
-        (acc, r) => acc + (r.ok ? (Array.isArray(r.starts) ? r.starts.length : r.uploaded || 0) : 0),
-        0
-      );
-      const failed = results.filter((r) => !r.ok).length;
-      return jsonResponse({
-        ok: true,
-        received: totalFits,
-        success,
-        failed,
-        autoRetried,
-        verifyUnknown,
-        results,
-      });
+        for (const r of results) delete r._payloads;
+        const success = results.reduce(
+          (acc, r) => acc + (r.ok ? (Array.isArray(r.starts) ? r.starts.length : r.uploaded || 0) : 0),
+          0
+        );
+        const failed = results.filter((r) => !r.ok).length;
+        return jsonResponse({
+          ok: true,
+          received: totalFits,
+          success,
+          failed,
+          autoRetried,
+          verifyUnknown,
+          results,
+        });
+      } finally {
+        if (jid) setTimeout(() => UPLOAD_JOBS.delete(jid), 30000);
+      }
     }
 
     return jsonResponse({ ok: false, msg: `未知 Keep 接口: ${subPath}` }, 404);
@@ -915,6 +957,7 @@ async function handleCodoonApi(subPath, body) {
 
       const results = [];
       let success = 0;
+      let refreshedToken = null;
 
       for (const file of files) {
         try {
@@ -939,12 +982,13 @@ async function handleCodoonApi(subPath, body) {
           } catch (err) {
             if (err && err.tokenExpired) {
               const cached = readCodoonAuth();
-              if (cached.refresh_token) {
+              if (cached.refresh_token && cached.user_id && String(cached.user_id) === String(uid)) {
                 const refreshed = await codoonTokenCall({
                   mode: "refresh",
                   refreshToken: cached.refresh_token,
                 });
                 token = refreshed.token;
+                refreshedToken = token;
                 if (refreshed.uid) uid = refreshed.uid;
                 writeCodoonAuth({
                   refresh_token: refreshed.refreshToken || cached.refresh_token,
@@ -984,12 +1028,17 @@ async function handleCodoonApi(subPath, body) {
         }
       }
 
-      return jsonResponse({
+      const out = {
         ok: true,
         success,
         failed: results.filter((r) => !r.ok).length,
         results,
-      });
+      };
+      if (refreshedToken) {
+        out.refreshedToken = refreshedToken;
+        out.refreshedUid = uid;
+      }
+      return jsonResponse(out);
     }
 
     return jsonResponse({ ok: false, msg: `未知咕咚接口: ${subPath}` }, 404);
@@ -1092,22 +1141,31 @@ export async function handleLocalApi(pathname, searchParams, method, init) {
 
 // ---------- Patch globalThis.fetch ----------
 globalThis.fetch = async function patchedFetch(input, init) {
+  const isReqObj = typeof Request !== "undefined" && input instanceof Request;
   const urlStr = typeof input === "string" ? input : input && input.url ? input.url : String(input);
+  const effectiveMethod = String((init && init.method) || (isReqObj && input.method) || "GET").toUpperCase();
+  let effectiveInit = init;
+  if (isReqObj && (!init || init.body === undefined) && effectiveMethod !== "GET" && effectiveMethod !== "HEAD") {
+    try {
+      const txt = await input.clone().text();
+      effectiveInit = { ...(init || {}), method: effectiveMethod, body: txt };
+    } catch {
+      effectiveInit = { ...(init || {}), method: effectiveMethod };
+    }
+  }
 
   if (urlStr.startsWith("/api/")) {
     const u = new URL(urlStr, "https://localhost");
-    const method = String((init && init.method) || "GET").toUpperCase();
-    return handleLocalApi(u.pathname, u.searchParams, method, init);
+    return handleLocalApi(u.pathname, u.searchParams, effectiveMethod, effectiveInit);
   }
   if (typeof location !== "undefined" && urlStr.startsWith(location.origin + "/api/")) {
     const u = new URL(urlStr);
-    const method = String((init && init.method) || "GET").toUpperCase();
-    return handleLocalApi(u.pathname, u.searchParams, method, init);
+    return handleLocalApi(u.pathname, u.searchParams, effectiveMethod, effectiveInit);
   }
   if (/^https?:\/\//i.test(urlStr)) {
     const isSameOrigin = typeof location !== "undefined" && urlStr.startsWith(location.origin + "/");
     if (!isSameOrigin) {
-      return externalFetch(urlStr, init);
+      return externalFetch(urlStr, effectiveInit);
     }
   }
   return rawFetch(input, init);

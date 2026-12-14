@@ -106,19 +106,20 @@ async fn request_codoon_token(client: &reqwest::Client, query: &str) -> Result<(
     Ok((access_token, refresh_tok, uid, expires_in))
 }
 
-fn read_cached_auth(path: &Path) -> CachedCodoonAuth {
-    std::fs::read_to_string(path)
+async fn read_cached_auth(path: &Path) -> CachedCodoonAuth {
+    tokio::fs::read_to_string(path)
+        .await
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn write_cached_auth(path: &Path, auth: &CachedCodoonAuth) {
+async fn write_cached_auth(path: &Path, auth: &CachedCodoonAuth) {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = tokio::fs::create_dir_all(parent).await;
     }
     if let Ok(s) = serde_json::to_string_pretty(auth) {
-        let _ = std::fs::write(path, s);
+        let _ = tokio::fs::write(path, s).await;
     }
 }
 
@@ -262,7 +263,8 @@ async fn api_codoon_login(State(state): State<Arc<AppState>>, Json(req): Json<Lo
                     user_id: uid.clone(),
                     expire_at: Utc::now().timestamp_millis() + expires_in * 1000,
                 },
-            );
+            )
+            .await;
             Json(json!({
                 "ok": true,
                 "token": token,
@@ -310,6 +312,7 @@ async fn api_codoon_upload(State(state): State<Arc<AppState>>, Json(req): Json<U
 
     let mut results = Vec::with_capacity(files.len());
     let mut success = 0usize;
+    let mut refreshed_token: Option<String> = None;
 
     for file in files {
         let name = file.name.unwrap_or_default();
@@ -343,14 +346,18 @@ async fn api_codoon_upload(State(state): State<Arc<AppState>>, Json(req): Json<U
             let upload_res = match upload_zip_once(&state.http, &built.zip, &token).await {
                 Ok(ok) => Ok(ok),
                 Err(UploadZipError::TokenExpired(_)) => {
-                    // Try refresh_token automatically
-                    let cached = read_cached_auth(&state.config.codoon_auth_file);
-                    if !cached.refresh_token.is_empty() {
+                    // Only auto-refresh when the cached refresh_token belongs to the SAME uid!
+                    let cached = read_cached_auth(&state.config.codoon_auth_file).await;
+                    if !cached.refresh_token.is_empty()
+                        && !cached.user_id.is_empty()
+                        && cached.user_id == uid
+                    {
                         let q = build_refresh_query(&cached.refresh_token);
                         if let Ok((new_tok, new_ref, new_uid, exp)) =
                             request_codoon_token(&state.http, &q).await
                         {
-                            token = new_tok;
+                            token = new_tok.clone();
+                            refreshed_token = Some(new_tok);
                             if !new_uid.is_empty() {
                                 uid = new_uid;
                             }
@@ -365,7 +372,8 @@ async fn api_codoon_upload(State(state): State<Arc<AppState>>, Json(req): Json<U
                                     user_id: uid.clone(),
                                     expire_at: Utc::now().timestamp_millis() + exp * 1000,
                                 },
-                            );
+                            )
+                            .await;
                             upload_zip_once(&state.http, &built.zip, &token)
                                 .await
                                 .map_err(|e| match e {
@@ -427,13 +435,17 @@ async fn api_codoon_upload(State(state): State<Arc<AppState>>, Json(req): Json<U
     }
 
     let failed = results.len() - success;
-    Json(json!({
+    let mut resp = json!({
         "ok": true,
         "success": success,
         "failed": failed,
         "results": results,
-    }))
-    .into_response()
+    });
+    if let Some(new_tok) = refreshed_token {
+        resp["refreshedToken"] = json!(new_tok);
+        resp["refreshedUid"] = json!(uid);
+    }
+    Json(resp).into_response()
 }
 
 pub fn router() -> Router<Arc<AppState>> {

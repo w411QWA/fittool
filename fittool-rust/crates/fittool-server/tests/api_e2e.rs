@@ -115,6 +115,27 @@ async fn embedded_server_e2e_without_web_pwa() {
         .unwrap();
     assert_eq!(bg["ok"], true);
 
+    // 6. Security regression: LAN HTTPS phone-locate listener must ONLY serve phone-locate routes!
+    let https_port = sess["httpsPort"].as_u64().unwrap();
+    let https_client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let p_resp = https_client
+        .get(format!("https://127.0.0.1:{https_port}/p?s={}", sess["sid"].as_str().unwrap()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p_resp.status(), 200);
+    for blocked in ["/", "/api/app-version", "/api/locate-windows", "/api/ui-bg/info", "/keep-upload.html"] {
+        let r = https_client
+            .get(format!("https://127.0.0.1:{https_port}{blocked}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404, "LAN HTTPS must NOT expose {blocked}");
+    }
+
     handle.abort();
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

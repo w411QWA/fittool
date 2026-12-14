@@ -98,17 +98,31 @@ async fn api_generate_fit(
 
     // Security: only archive to local disk (especially custom saveRoot) for loopback requests
     if is_loopback_addr(peer) {
-        if let Some(archived) = archive_fit_file(
-            state.config.cloud_only,
-            &state.config.campuses,
-            &fit_buffer,
-            &file_name,
-            &sim.looped_points,
-            sim.total_distance_meters,
-            sim.start_date_ms,
-            req.save_root.as_deref(),
-            req.save_mode.as_deref(),
-        ) {
+        let cloud_only = state.config.cloud_only;
+        let campuses = state.config.campuses.clone();
+        let buf_clone = fit_buffer.clone();
+        let fname_clone = file_name.clone();
+        let pts_clone = sim.looped_points.clone();
+        let total_dist = sim.total_distance_meters;
+        let start_ms = sim.start_date_ms;
+        let save_root = req.save_root.clone();
+        let save_mode = req.save_mode.clone();
+
+        if let Ok(Some(archived)) = tokio::task::spawn_blocking(move || {
+            archive_fit_file(
+                cloud_only,
+                &campuses,
+                &buf_clone,
+                &fname_clone,
+                &pts_clone,
+                total_dist,
+                start_ms,
+                save_root.as_deref(),
+                save_mode.as_deref(),
+            )
+        })
+        .await
+        {
             if let Ok(v) = HeaderValue::from_str(&encode_uri_component(&archived)) {
                 headers.insert("X-File-Path", v);
             }

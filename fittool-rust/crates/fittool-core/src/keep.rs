@@ -1,5 +1,5 @@
 use crate::fit::decode_fit;
-use crate::geo::wgs2gcj;
+use crate::geo::{haversine_distance, wgs2gcj};
 use crate::rng::fill_secure_random;
 use crate::{FitToolError, Result};
 use aes::Aes128;
@@ -259,7 +259,7 @@ impl Enigma {
     }
 }
 
-pub fn compressed_json(val: &Value, encrypt: bool) -> Result<String> {
+pub fn compressed_json<T: Serialize + ?Sized>(val: &T, encrypt: bool) -> Result<String> {
     let raw = serde_json::to_vec(val)
         .map_err(|e| FitToolError::internal(format!("序列化 JSON 失败: {e}")))?;
     let mut gz = GzEncoder::new(Vec::new(), Compression::new(6));
@@ -318,25 +318,29 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
         return Err(FitToolError::bad_request("FIT 文件轨迹点不足（至少需要起点和终点）"));
     }
 
-    let start_ms = decoded.records[0]
-        .timestamp_ms
-        .ok_or_else(|| FitToolError::bad_request("FIT 起点时间戳无效"))?;
+    let mut start_ms = decoded
+        .records
+        .iter()
+        .find_map(|r| match (r.timestamp_ms, r.lat, r.lng) {
+            (Some(ts), Some(_), Some(_)) => Some(ts),
+            _ => None,
+        })
+        .ok_or_else(|| FitToolError::bad_request("FIT 起点时间戳或 GPS 坐标无效"))?;
 
     let mut samples: Vec<KeepSample> = Vec::with_capacity(decoded.records.len());
     let mut acc_steps = 0.0f64;
     let mut cadence_integral = 0.0f64;
 
     for rec in &decoded.records {
-        let ts_ms = match rec.timestamp_ms {
-            Some(t) => t,
-            None => return Err(FitToolError::bad_request("FIT 记录时间戳无效")),
+        let Some(ts_ms) = rec.timestamp_ms else {
+            continue;
         };
         let elapsed = (ts_ms - start_ms) as f64 / 1000.0;
         if elapsed < 0.0 {
             continue;
         }
         let (lat, lon) = match (rec.lat, rec.lng) {
-            (Some(la), Some(lo)) => (la, lo),
+            (Some(la), Some(lo)) if la.is_finite() && lo.is_finite() => (la, lo),
             _ => continue,
         };
         if let Some(prev) = samples.last() {
@@ -344,15 +348,25 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
                 continue;
             }
         }
-        let dist = rec.distance.unwrap_or(0.0);
+        let prev_dist = samples.last().map(|p| p.cumulative_distance_m).unwrap_or(0.0);
+        let dist = match rec.distance.filter(|v| v.is_finite() && *v >= 0.0) {
+            Some(d) => d.max(prev_dist),
+            None => match samples.last() {
+                Some(prev) => prev_dist + haversine_distance(prev.lat, prev.lon, lat, lon),
+                None => 0.0,
+            },
+        };
 
         let cadence_spm = rec
             .cadence_half_spm
             .map(|c| (c as f64) * 2.0)
             .or_else(|| rec.running_cadence.map(|c| c as f64));
 
+        let prev_steps = samples.last().map(|p| p.cumulative_steps).unwrap_or(0);
         let cum_steps = if let Some(tc) = rec.total_cycles {
-            tc as i64
+            let s = (tc as i64).max(prev_steps);
+            acc_steps = acc_steps.max(s as f64);
+            s
         } else {
             let cad = cadence_spm.unwrap_or(0.0);
             let dt = samples
@@ -360,7 +374,7 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
                 .map(|p| elapsed - p.elapsed_s)
                 .unwrap_or(0.0);
             acc_steps += dt * (cad / 60.0);
-            acc_steps.round() as i64
+            (acc_steps.round() as i64).max(prev_steps)
         };
 
         if let (Some(prev), Some(cad)) = (samples.last(), cadence_spm) {
@@ -420,7 +434,11 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
     }
 
     if samples[0].elapsed_s != 0.0 {
-        return Err(FitToolError::bad_request("FIT 起点时间应为 0"));
+        let t0 = samples[0].elapsed_s;
+        start_ms += (t0 * 1000.0).round() as i64;
+        for s in &mut samples {
+            s.elapsed_s = (s.elapsed_s - t0).max(0.0);
+        }
     }
     if samples[0].cumulative_distance_m != 0.0 {
         let d0 = samples[0].cumulative_distance_m;
@@ -467,6 +485,21 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
         }
     }
 
+    // Synthesize monotonic steps if the source FIT had no cadence and no totalCycles
+    if samples.last().unwrap().cumulative_steps < 1 {
+        let dur = samples.last().unwrap().elapsed_s;
+        let synth_total = ((dur * 165.0) / 60.0).round().max(1.0) as i64;
+        samples[0].cumulative_steps = 0;
+        if dur > 0.0 {
+            for i in 1..samples.len() {
+                let prev_s = samples[i - 1].cumulative_steps;
+                let est = ((samples[i].elapsed_s / dur) * synth_total as f64).round() as i64;
+                samples[i].cumulative_steps = est.max(prev_s);
+            }
+        }
+        samples.last_mut().unwrap().cumulative_steps = synth_total;
+    }
+
     let last = samples.last().unwrap();
     if last.elapsed_s <= 0.0 || last.cumulative_distance_m <= 0.0 {
         return Err(FitToolError::bad_request("FIT 距离或时长无效"));
@@ -486,13 +519,81 @@ pub fn fit_to_activity(fit_buffer: &[u8]) -> Result<KeepActivity> {
         duration_s: last.elapsed_s,
         total_duration_s: None,
         distance_m: last.cumulative_distance_m,
-        total_steps: last.cumulative_steps.max(1),
+        total_steps: last.cumulative_steps,
         calorie_kcal: None,
         coordinate_system: "WGS84".into(),
         display_timezone: Some("Asia/Shanghai".into()),
         samples,
         ascent_m,
     })
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeepStepPoint {
+    timestamp: i64,
+    unix_timestamp: i64,
+    current_total_duration: f64,
+    current_total_distance: f64,
+    current_total_steps: i64,
+    current_total_calories: i64,
+    is_pause: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeepGeoPoint {
+    timestamp: i64,
+    unix_timestamp: i64,
+    current_total_duration: f64,
+    current_total_distance: f64,
+    current_total_steps: i64,
+    current_total_calories: i64,
+    is_pause: bool,
+    latitude: f64,
+    longitude: f64,
+    altitude: f64,
+    pressure: i64,
+    accuracy_radius: i64,
+    cross_km_mark: i64,
+    current_pace: i64,
+    location_type: i64,
+    speed: f64,
+    flags: Option<Value>,
+    is_step_point: bool,
+    vertical_accuracy: i64,
+    process_label: i64,
+    bearing: i64,
+    ctuh: Option<i64>,
+    ctud: Option<i64>,
+    ctdh: Option<i64>,
+    ctdd: Option<i64>,
+    sr: Option<i64>,
+    sa: Option<f64>,
+    hs: Option<Value>,
+    gctd: Option<i64>,
+    gctt: Option<i64>,
+    ss: Option<Value>,
+    step_point: bool,
+    pause: bool,
+    #[serde(rename = "kmNO", skip_serializing_if = "Option::is_none")]
+    km_no: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    km_pace: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_distance: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_duration: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_steps: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_calories: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average_points_num: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_frequency: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average_heart_rate: Option<i64>,
 }
 
 fn round_dp(v: f64, decimals: i32) -> f64 {
@@ -533,15 +634,18 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
         .display_timezone
         .as_deref()
         .unwrap_or("Asia/Shanghai");
-    let total_duration_sec = activity.total_duration_s.unwrap_or(duration_sec);
+    let total_duration_sec = activity
+        .total_duration_s
+        .filter(|v| v.is_finite() && *v >= duration_sec)
+        .unwrap_or(duration_sec);
     let end_ms = start_ms + (total_duration_sec * 1000.0).round() as i64;
     let calorie = activity
         .calorie_kcal
         .filter(|c| c.is_finite())
         .unwrap_or_else(|| (duration_sec * 0.168).round());
 
-    let mut geo_points: Vec<Map<String, Value>> = Vec::with_capacity(activity.samples.len() + 2);
-    let mut step_points: Vec<Map<String, Value>> = Vec::with_capacity(activity.samples.len() + 2);
+    let mut geo_points: Vec<KeepGeoPoint> = Vec::with_capacity(activity.samples.len() + 2);
+    let mut step_points: Vec<KeepStepPoint> = Vec::with_capacity(activity.samples.len() + 2);
 
     let mut prev_elapsed = -1.0f64;
     let mut prev_ms = -1i64;
@@ -572,15 +676,17 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
         prev_steps = s.cumulative_steps;
 
         let cur_cal = ((calorie * s.cumulative_distance_m) / distance_m).round() as i64;
-        let mut base_pt = Map::new();
-        base_pt.insert("timestamp".into(), json!((s.elapsed_s * 10.0).round() as i64));
-        base_pt.insert("unixTimestamp".into(), json!(start_ms + offset_ms));
-        base_pt.insert("currentTotalDuration".into(), json!(s.elapsed_s));
-        base_pt.insert("currentTotalDistance".into(), json!(s.cumulative_distance_m));
-        base_pt.insert("currentTotalSteps".into(), json!(s.cumulative_steps));
-        base_pt.insert("currentTotalCalories".into(), json!(cur_cal));
-        base_pt.insert("isPause".into(), json!(false));
-        step_points.push(base_pt.clone());
+        let ts_deci = (s.elapsed_s * 10.0).round() as i64;
+        let unix_ts = start_ms + offset_ms;
+        step_points.push(KeepStepPoint {
+            timestamp: ts_deci,
+            unix_timestamp: unix_ts,
+            current_total_duration: s.elapsed_s,
+            current_total_distance: s.cumulative_distance_m,
+            current_total_steps: s.cumulative_steps,
+            current_total_calories: cur_cal,
+            is_pause: false,
+        });
 
         let (lat, lon) = if activity.coordinate_system == "WGS84" {
             let gcj = wgs2gcj(s.lat, s.lon);
@@ -607,70 +713,72 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
         };
         let rounded_stance = stance_ms.map(|v| v.round() as i64);
 
-        let mut gp = base_pt;
-        gp.insert("latitude".into(), json!(lat));
-        gp.insert("longitude".into(), json!(lon));
-        gp.insert("altitude".into(), json!(s.altitude_m.unwrap_or(0.0)));
-        gp.insert("pressure".into(), json!(0));
-        gp.insert("accuracyRadius".into(), json!(0));
-        gp.insert("crossKmMark".into(), json!(0));
-        gp.insert(
-            "currentPace".into(),
-            json!(if s.cumulative_distance_m > 0.0 {
+        geo_points.push(KeepGeoPoint {
+            timestamp: ts_deci,
+            unix_timestamp: unix_ts,
+            current_total_duration: s.elapsed_s,
+            current_total_distance: s.cumulative_distance_m,
+            current_total_steps: s.cumulative_steps,
+            current_total_calories: cur_cal,
+            is_pause: false,
+            latitude: lat,
+            longitude: lon,
+            altitude: s.altitude_m.unwrap_or(0.0),
+            pressure: 0,
+            accuracy_radius: 0,
+            cross_km_mark: 0,
+            current_pace: if s.cumulative_distance_m > 0.0 {
                 (s.elapsed_s / (s.cumulative_distance_m / 1000.0)).round() as i64
             } else {
                 0
-            }),
-        );
-        gp.insert("locationType".into(), json!(1));
-        gp.insert(
-            "speed".into(),
-            json!(if s.elapsed_s > 0.0 {
+            },
+            location_type: 1,
+            speed: if s.elapsed_s > 0.0 {
                 round_dp((s.cumulative_distance_m * 3.6) / s.elapsed_s, 4)
             } else {
                 0.0
-            }),
-        );
-        gp.insert("flags".into(), Value::Null);
-        gp.insert("isStepPoint".into(), json!(false));
-        gp.insert("verticalAccuracy".into(), json!(0));
-        gp.insert("processLabel".into(), json!(0));
-        gp.insert("bearing".into(), json!(0));
-        gp.insert("ctuh".into(), json!(rounded_stance));
-        gp.insert("ctud".into(), json!(rounded_stance));
-        gp.insert("ctdh".into(), json!(rounded_stance));
-        gp.insert("ctdd".into(), json!(rounded_stance));
-        gp.insert("sr".into(), json!(cadence_spm.map(|c| c.round() as i64)));
-        gp.insert("sa".into(), json!(stride_len));
-        gp.insert("hs".into(), Value::Null);
-        gp.insert("gctd".into(), json!(rounded_stance));
-        gp.insert("gctt".into(), json!(flight_time_ms));
-        gp.insert("ss".into(), Value::Null);
-        gp.insert("stepPoint".into(), json!(false));
-        gp.insert("pause".into(), json!(false));
-        geo_points.push(gp);
+            },
+            flags: None,
+            is_step_point: false,
+            vertical_accuracy: 0,
+            process_label: 0,
+            bearing: 0,
+            ctuh: rounded_stance,
+            ctud: rounded_stance,
+            ctdh: rounded_stance,
+            ctdd: rounded_stance,
+            sr: cadence_spm.map(|c| c.round() as i64),
+            sa: stride_len,
+            hs: None,
+            gctd: rounded_stance,
+            gctt: flight_time_ms,
+            ss: None,
+            step_point: false,
+            pause: false,
+            km_no: None,
+            km_pace: None,
+            total_distance: None,
+            total_duration: None,
+            total_steps: None,
+            total_calories: None,
+            average_points_num: None,
+            step_frequency: None,
+            average_heart_rate: None,
+        });
     }
 
     // Compute per-segment pace and speed (FIXED: (dd * 3.6) / dt km/h instead of dd / 3.6 / dt!)
     for i in 1..geo_points.len() {
-        let prev_t = geo_points[i - 1]["currentTotalDuration"].as_f64().unwrap_or(0.0);
-        let cur_t = geo_points[i]["currentTotalDuration"].as_f64().unwrap_or(0.0);
-        let prev_d = geo_points[i - 1]["currentTotalDistance"].as_f64().unwrap_or(0.0);
-        let cur_d = geo_points[i]["currentTotalDistance"].as_f64().unwrap_or(0.0);
-        let dt = cur_t - prev_t;
-        let dd = cur_d - prev_d;
+        let dt = geo_points[i].current_total_duration - geo_points[i - 1].current_total_duration;
+        let dd = geo_points[i].current_total_distance - geo_points[i - 1].current_total_distance;
         if dt > 0.0 && dd > 0.0 {
-            let pace = (dt / (dd / 1000.0)).round() as i64;
-            let spd_kmh = round_dp((dd * 3.6) / dt, 4);
-            geo_points[i].insert("currentPace".into(), json!(pace));
-            geo_points[i].insert("speed".into(), json!(spd_kmh));
+            geo_points[i].current_pace = (dt / (dd / 1000.0)).round() as i64;
+            geo_points[i].speed = round_dp((dd * 3.6) / dt, 4);
         }
     }
     if geo_points.len() > 1 {
-        let p1 = geo_points[1]["currentPace"].clone();
-        let s1 = geo_points[1]["speed"].clone();
-        geo_points[0].insert("currentPace".into(), p1);
-        geo_points[0].insert("speed".into(), s1);
+        geo_points[0].current_pace = geo_points[1].current_pace;
+        geo_points[0].speed = geo_points[1].speed;
     }
 
     // Build cross-km markers with O(N) HR averaging
@@ -682,12 +790,12 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
     let mut prev_km_steps = 0i64;
 
     for k in 0..geo_points.len() {
-        let cur_d = geo_points[k]["currentTotalDistance"].as_f64().unwrap_or(0.0);
+        let cur_d = geo_points[k].current_total_distance;
         let km = (cur_d / 1000.0).floor() as i64;
         if km > last_km {
-            let cur_t = geo_points[k]["currentTotalDuration"].as_f64().unwrap_or(0.0);
-            let cur_steps = geo_points[k]["currentTotalSteps"].as_i64().unwrap_or(0);
-            let cur_cal = geo_points[k]["currentTotalCalories"].as_i64().unwrap_or(0);
+            let cur_t = geo_points[k].current_total_duration;
+            let cur_steps = geo_points[k].current_total_steps;
+            let cur_cal = geo_points[k].current_total_calories;
             let seg_t = cur_t - prev_km_t;
             let seg_d = cur_d - prev_km_d;
 
@@ -703,39 +811,32 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
             }
 
             let kp = &mut geo_points[k];
-            kp.insert("crossKmMark".into(), json!(km));
-            kp.insert("kmNO".into(), json!(km));
-            kp.insert(
-                "kmPace".into(),
-                json!(if seg_d > 0.0 {
-                    (seg_t / (seg_d / 1000.0)).round() as i64
-                } else {
-                    0
-                }),
-            );
-            kp.insert("totalDistance".into(), json!(cur_d.round() as i64));
-            kp.insert("totalDuration".into(), json!(cur_t.round() as i64));
-            kp.insert("totalSteps".into(), json!(cur_steps));
-            kp.insert("totalCalories".into(), json!(cur_cal));
-            kp.insert("averagePointsNum".into(), json!(k - last_km_idx));
-            kp.insert(
-                "stepFrequency".into(),
-                json!(if seg_t > 0.0 {
-                    ((cur_steps - prev_km_steps) as f64 / (seg_t / 60.0)).round() as i64
-                } else {
-                    0
-                }),
-            );
-            kp.insert(
-                "averageHeartRate".into(),
-                json!(if hr_n > 0 {
-                    (hr_sum / hr_n as f64).round() as i64
-                } else {
-                    0
-                }),
-            );
+            kp.cross_km_mark = km;
+            kp.km_no = Some(km);
+            kp.km_pace = Some(if seg_d > 0.0 {
+                (seg_t / (seg_d / 1000.0)).round() as i64
+            } else {
+                0
+            });
+            kp.total_distance = Some(cur_d.round() as i64);
+            kp.total_duration = Some(cur_t.round() as i64);
+            kp.total_steps = Some(cur_steps);
+            kp.total_calories = Some(cur_cal);
+            kp.average_points_num = Some(k - last_km_idx);
+            kp.step_frequency = Some(if seg_t > 0.0 {
+                ((cur_steps - prev_km_steps) as f64 / (seg_t / 60.0)).round() as i64
+            } else {
+                0
+            });
+            kp.average_heart_rate = Some(if hr_n > 0 {
+                (hr_sum / hr_n as f64).round() as i64
+            } else {
+                0
+            });
 
-            cross_km_points.push(Value::Object(kp.clone()));
+            if let Ok(v) = serde_json::to_value(&*kp) {
+                cross_km_points.push(v);
+            }
             last_km_idx = k;
             prev_km_steps = cur_steps;
             last_km = km;
@@ -754,32 +855,55 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
 
     let last_unix = geo_points
         .last()
-        .and_then(|p| p["unixTimestamp"].as_i64())
+        .map(|p| p.unix_timestamp)
         .unwrap_or(start_ms);
     if end_ms > last_unix {
-        // FIXED: keep decisecond `timestamp` unit consistent with normal points
+        // FIXED: keep decisecond `timestamp` unit consistent with normal points and clear km-cross metadata
         let end_ts_deci = (((end_ms - start_ms) as f64 / 1000.0) * 10.0).round() as i64;
-        for list in [&mut geo_points, &mut step_points] {
-            let tail = list.last().unwrap().clone();
-            let mut pause_pt = tail.clone();
-            let next_ts = tail["timestamp"].as_i64().unwrap_or(0) + 1;
-            let next_unix = tail["unixTimestamp"].as_i64().unwrap_or(start_ms) + 1;
-            pause_pt.insert("timestamp".into(), json!(next_ts));
-            pause_pt.insert("unixTimestamp".into(), json!(next_unix));
-            pause_pt.insert("isPause".into(), json!(true));
-            list.push(pause_pt.clone());
+        if let Some(tail) = geo_points.last().cloned() {
+            let next_ts = tail.timestamp + 1;
+            let next_unix = tail.unix_timestamp + 1;
+            let mut pause_pt = tail;
+            pause_pt.timestamp = next_ts;
+            pause_pt.unix_timestamp = next_unix;
+            pause_pt.is_pause = true;
+            pause_pt.pause = true;
+            pause_pt.cross_km_mark = 0;
+            pause_pt.km_no = None;
+            pause_pt.km_pace = None;
+            pause_pt.total_distance = None;
+            pause_pt.total_duration = None;
+            pause_pt.total_steps = None;
+            pause_pt.total_calories = None;
+            pause_pt.average_points_num = None;
+            pause_pt.step_frequency = None;
+            pause_pt.average_heart_rate = None;
+            geo_points.push(pause_pt.clone());
             if next_unix < end_ms {
                 let mut end_pt = pause_pt;
-                end_pt.insert("timestamp".into(), json!(end_ts_deci.max(next_ts + 1)));
-                end_pt.insert("unixTimestamp".into(), json!(end_ms));
-                list.push(end_pt);
+                end_pt.timestamp = end_ts_deci.max(next_ts + 1);
+                end_pt.unix_timestamp = end_ms;
+                geo_points.push(end_pt);
+            }
+        }
+        if let Some(tail) = step_points.last().cloned() {
+            let next_ts = tail.timestamp + 1;
+            let next_unix = tail.unix_timestamp + 1;
+            let mut pause_pt = tail;
+            pause_pt.timestamp = next_ts;
+            pause_pt.unix_timestamp = next_unix;
+            pause_pt.is_pause = true;
+            step_points.push(pause_pt.clone());
+            if next_unix < end_ms {
+                let mut end_pt = pause_pt;
+                end_pt.timestamp = end_ts_deci.max(next_ts + 1);
+                end_pt.unix_timestamp = end_ms;
+                step_points.push(end_pt);
             }
         }
     }
 
-    let geo_val = Value::Array(geo_points.into_iter().map(Value::Object).collect());
-    let step_val = Value::Array(step_points.into_iter().map(Value::Object).collect());
-    let empty_arr = compressed_json(&json!([]), false)?;
+    let empty_arr = compressed_json(&[] as &[Value], false)?;
 
     let mut payload = Map::new();
     payload.insert("userID".into(), json!(user_id));
@@ -800,8 +924,8 @@ pub fn build_payload(activity: &KeepActivity, user_id: &str) -> Result<Value> {
     payload.insert("clientVersion".into(), json!("9.1.80"));
     payload.insert("trainingSource".into(), json!("RunningHelper"));
     payload.insert("privacy".into(), json!(false));
-    payload.insert("geoPoints".into(), json!(compressed_json(&geo_val, true)?));
-    payload.insert("stepPoints".into(), json!(compressed_json(&step_val, false)?));
+    payload.insert("geoPoints".into(), json!(compressed_json(&geo_points, true)?));
+    payload.insert("stepPoints".into(), json!(compressed_json(&step_points, false)?));
     payload.insert("crossKmPoints".into(), Value::Array(cross_km_points));
     payload.insert("specialDistancePoints".into(), json!([]));
     payload.insert("flags".into(), json!([421, 95043, 90, 90, 90]));

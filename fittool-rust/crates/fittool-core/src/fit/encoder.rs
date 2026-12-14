@@ -138,7 +138,7 @@ fn build_km_splits(samples: &[RunSample], total_distance_meters: f64, total_dura
     let mut next_km = 1000.0;
 
     for i in 1..samples.len() {
-        if samples[i].distance >= next_km && next_km <= total_distance_meters + 1.0 {
+        while samples[i].distance >= next_km && next_km <= total_distance_meters + 1.0 {
             let prev = &samples[i - 1];
             let cur = &samples[i];
             let seg_dist = (cur.distance - prev.distance).max(0.001);
@@ -295,6 +295,7 @@ pub fn encode_fit_buffer_with_rng(sim: &SimResult, rng: &mut FastRng) -> Vec<u8>
         let lap_time = (split.end_time - split.start_time).round().max(1.0);
         let mut hr_sum = 0u64;
         let mut lap_max_hr = 0u8;
+        let mut lap_min_hr = u8::MAX;
         let mut lap_max_speed = 0.0f64;
         let mut hr_count = 0u64;
         for i in split.a..=split.b.min(sim.samples.len().saturating_sub(1)) {
@@ -302,6 +303,9 @@ pub fn encode_fit_buffer_with_rng(sim: &SimResult, rng: &mut FastRng) -> Vec<u8>
             hr_sum += s.heart_rate as u64;
             if s.heart_rate > lap_max_hr {
                 lap_max_hr = s.heart_rate;
+            }
+            if s.heart_rate > 0 && s.heart_rate < lap_min_hr {
+                lap_min_hr = s.heart_rate;
             }
             if s.speed > lap_max_speed {
                 lap_max_speed = s.speed;
@@ -350,7 +354,7 @@ pub fn encode_fit_buffer_with_rng(sim: &SimResult, rng: &mut FastRng) -> Vec<u8>
         if sim.include_hr {
             w.u8(lap_avg_hr);
             w.u8(if lap_max_hr > 0 { lap_max_hr } else { lap_avg_hr });
-            w.u8(lap_avg_hr);
+            w.u8(if lap_min_hr < u8::MAX { lap_min_hr } else { lap_avg_hr });
         }
     }
 
@@ -457,7 +461,14 @@ pub fn encode_fit_buffer_with_rng(sim: &SimResult, rng: &mut FastRng) -> Vec<u8>
 
     let mut acc_cycles = 0.0;
     for (i, sample) in sim.samples.iter().enumerate() {
-        let point = sim.cleaned_points.get(i).unwrap_or(&sim.cleaned_points[0]);
+        let point = sim
+            .cleaned_points
+            .get(i)
+            .copied()
+            .unwrap_or(crate::geo::LatLng {
+                lat: sample.lat,
+                lng: sample.lng,
+            });
         let ts = ms_to_fit_timestamp(sim.start_date_ms + (sample.time_sec * 1000.0).round() as i64);
         let cadence_spm = simulate_cadence(rng, sample.speed, sim.target_cadence, sim.height_cm);
         let stride_cm = ((sample.speed / (cadence_spm as f64 / 60.0)) * 100.0)

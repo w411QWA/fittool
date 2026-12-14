@@ -187,12 +187,13 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
 
   function renderLapPreviews(shownOverride = null) {
     removeLapPreviews();
+    if (isRightDragging || isDrawingLeft || draggingVtx || shapeRotating) return;
     if (!routePoints || routePoints.length < 3) return;
     const laps = readLapCount();
     if (laps <= 1) return;
 
     const shown = shownOverride || shownLatLngs();
-    const totalCeil = Math.ceil(laps - 1e-9);
+    const totalCeil = Math.min(Math.ceil(laps - 1e-9), 10);
     const step = Math.min(1.5, 1.2 / Math.max(1, totalCeil - 1));
     const color = routeColor || "#ff5722";
     const group = L.layerGroup();
@@ -334,8 +335,16 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
   }
 
   function deleteVtx(index) {
-    if (routePoints.length <= 1) routePoints = [];
-    else routePoints.splice(index, 1);
+    if (routePoints.length <= 1) {
+      routePoints = [];
+      segmentStartIndex = [0];
+    } else {
+      routePoints.splice(index, 1);
+      segmentStartIndex = segmentStartIndex
+        .map((s) => (s > index ? s - 1 : s))
+        .filter((s, i, arr) => s >= 0 && s < routePoints.length && (i === 0 || s > arr[i - 1]));
+      if (!segmentStartIndex.length) segmentStartIndex = [0];
+    }
     syncRouteLines();
     updateMessage(`已删除 1 个点，剩 ${routePoints.length} 点`);
     updateDistanceInfo();
@@ -372,6 +381,10 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
       if (editMode) {
         let wasDragged = false;
         marker.on("dragstart", () => {
+          if (mouseUpResetTimer) {
+            clearTimeout(mouseUpResetTimer);
+            mouseUpResetTimer = null;
+          }
           wasDragged = true;
           draggingVtx = true;
         });
@@ -385,6 +398,7 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
           draggingVtx = false;
           setTimeout(() => {
             wasDragged = false;
+            syncRouteLines();
             renderVtx();
             updateDistanceInfo();
           }, 60);
@@ -619,7 +633,13 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
     if (e.originalEvent) e.originalEvent.preventDefault();
   });
 
+  let mouseUpResetTimer = null;
+
   map.on("mousedown", (e) => {
+    if (mouseUpResetTimer) {
+      clearTimeout(mouseUpResetTimer);
+      mouseUpResetTimer = null;
+    }
     if (!e.originalEvent) return;
     const btn = e.originalEvent.button;
     if (btn === 2) {
@@ -674,7 +694,9 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
   });
 
   window.addEventListener("mouseup", () => {
-    setTimeout(() => {
+    if (mouseUpResetTimer) clearTimeout(mouseUpResetTimer);
+    mouseUpResetTimer = setTimeout(() => {
+      mouseUpResetTimer = null;
       draggingVtx = false;
       isDrawingLeft = false;
     }, 260);
@@ -741,7 +763,14 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
       updateMessage("没有可撤回的点");
       return;
     }
-    const startIdx = segmentStartIndex[segmentStartIndex.length - 1];
+    while (
+      segmentStartIndex.length > 1 &&
+      segmentStartIndex[segmentStartIndex.length - 1] >= routePoints.length
+    ) {
+      segmentStartIndex.pop();
+    }
+    const rawStart = segmentStartIndex[segmentStartIndex.length - 1];
+    const startIdx = Math.max(0, Math.min(rawStart ?? 0, routePoints.length - 1));
     const removed = routePoints.length - startIdx;
     routePoints.length = startIdx;
     segmentStartIndex.pop();
@@ -796,6 +825,7 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
   function reverseRoute() {
     if (routePoints.length < 2) return updateMessage("先画两个点以上再反向");
     routePoints.reverse();
+    segmentStartIndex = [0];
     syncRouteLines();
     updateMessage("路线已反向（起点和终点互换）");
     updateDistanceInfo();
@@ -938,8 +968,8 @@ export function createMapEditor(map, { updateMessage, markColorUserSet }) {
       const el = document.getElementById("lapCount");
       if (el) el.value = lapsText(Math.max(0.1, parseFloat(item.lapCount) || 1));
     }
-    if (item.color) {
-      routeColor = item.color;
+    if (typeof item.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())) {
+      routeColor = item.color.trim();
       if (markColorUserSet) markColorUserSet();
       document.querySelectorAll(".color-dot").forEach((d) => {
         d.classList.toggle("selected", d.dataset.color === routeColor);

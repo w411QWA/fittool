@@ -16,7 +16,20 @@ pub struct LatLng {
 
 #[inline]
 pub fn to_semicircles(deg: f64) -> i32 {
-    (deg * SEMICIRCLE_FACTOR).round() as i32
+    if !deg.is_finite() {
+        return 0;
+    }
+    if deg >= 180.0 {
+        return i32::MIN;
+    }
+    let scaled = (deg * SEMICIRCLE_FACTOR).round();
+    if scaled >= (i32::MAX as f64) {
+        i32::MAX - 1
+    } else if scaled <= (i32::MIN as f64) {
+        i32::MIN
+    } else {
+        scaled as i32
+    }
 }
 
 #[inline]

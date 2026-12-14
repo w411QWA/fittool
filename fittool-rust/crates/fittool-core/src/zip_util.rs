@@ -60,8 +60,16 @@ pub fn zip_store(entries: &[ZipEntry]) -> Vec<u8> {
     let year = now.year().saturating_sub(1980).clamp(0, 127) as u32;
     let dos_date: u16 = ((year << 9) | ((now.month() & 0x0f) << 5) | (now.day() & 0x1f)) as u16;
 
-    let mut local = Vec::new();
-    let mut central = Vec::new();
+    let local_cap: usize = entries
+        .iter()
+        .map(|e| 30 + e.name.len().min(u16::MAX as usize) + e.data.len())
+        .sum();
+    let central_cap: usize = entries
+        .iter()
+        .map(|e| 46 + e.name.len().min(u16::MAX as usize))
+        .sum();
+    let mut local = Vec::with_capacity(local_cap + central_cap + 22);
+    let mut central = Vec::with_capacity(central_cap);
 
     for entry in entries {
         let name_bytes = entry.name.as_bytes();
@@ -111,36 +119,40 @@ pub fn zip_store(entries: &[ZipEntry]) -> Vec<u8> {
     let cd_size = central.len() as u32;
     let count = entries.len().min(u16::MAX as usize) as u16;
 
-    let mut out = Vec::with_capacity(local.len() + central.len() + 22);
-    out.extend_from_slice(&local);
-    out.extend_from_slice(&central);
+    local.extend_from_slice(&central);
     // EOCD (22 bytes)
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
+    local.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    local.extend_from_slice(&0u16.to_le_bytes());
+    local.extend_from_slice(&0u16.to_le_bytes());
+    local.extend_from_slice(&count.to_le_bytes());
+    local.extend_from_slice(&count.to_le_bytes());
+    local.extend_from_slice(&cd_size.to_le_bytes());
+    local.extend_from_slice(&cd_offset.to_le_bytes());
+    local.extend_from_slice(&0u16.to_le_bytes());
+    local
 }
 
 fn read_u16_le(buf: &[u8], off: usize) -> Result<u16> {
+    let end = off
+        .checked_add(2)
+        .ok_or_else(|| FitToolError::bad_request("ZIP 偏移溢出"))?;
     let slice = buf
-        .get(off..off + 2)
+        .get(off..end)
         .ok_or_else(|| FitToolError::bad_request("ZIP 数据截断"))?;
     Ok(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
 fn read_u32_le(buf: &[u8], off: usize) -> Result<u32> {
+    let end = off
+        .checked_add(4)
+        .ok_or_else(|| FitToolError::bad_request("ZIP 偏移溢出"))?;
     let slice = buf
-        .get(off..off + 4)
+        .get(off..end)
         .ok_or_else(|| FitToolError::bad_request("ZIP 数据截断"))?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-/// Safely unzip STORE (0) and DEFLATE (8) entries with UTF-8/GBK filename decoding and zip-bomb guard.
+/// Safely unzip STORE (0) and DEFLATE (8) entries with UTF-8/GBK filename decoding, CRC-32 check, and zip-bomb guard.
 pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
     if zip_buf.len() < 22 {
         return Err(FitToolError::bad_request("无效的 ZIP 文件（长度不足）"));
@@ -150,8 +162,11 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
     let mut eocd_offset = None;
     for pos in (min_pos..=zip_buf.len() - 22).rev() {
         if zip_buf[pos..pos + 4] == [0x50, 0x4b, 0x05, 0x06] {
-            eocd_offset = Some(pos);
-            break;
+            let comment_len = read_u16_le(zip_buf, pos + 20)? as usize;
+            if pos + 22 + comment_len == zip_buf.len() {
+                eocd_offset = Some(pos);
+                break;
+            }
         }
     }
     let eocd_offset =
@@ -173,14 +188,21 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
         }
         let flags = read_u16_le(zip_buf, cursor + 8)?;
         let method = read_u16_le(zip_buf, cursor + 10)?;
+        let expected_crc = read_u32_le(zip_buf, cursor + 16)?;
         let comp_size = read_u32_le(zip_buf, cursor + 20)? as usize;
         let name_len = read_u16_le(zip_buf, cursor + 28)? as usize;
         let extra_len = read_u16_le(zip_buf, cursor + 30)? as usize;
         let comment_len = read_u16_le(zip_buf, cursor + 32)? as usize;
         let local_offset = read_u32_le(zip_buf, cursor + 42)? as usize;
 
+        let name_start = cursor
+            .checked_add(46)
+            .ok_or_else(|| FitToolError::bad_request("ZIP 偏移溢出"))?;
+        let name_end = name_start
+            .checked_add(name_len)
+            .ok_or_else(|| FitToolError::bad_request("ZIP 偏移溢出"))?;
         let raw_name = zip_buf
-            .get(cursor + 46..cursor + 46 + name_len)
+            .get(name_start..name_end)
             .ok_or_else(|| FitToolError::bad_request("ZIP 文件名越界"))?;
 
         let name = if (flags & 0x0800) != 0 {
@@ -200,7 +222,9 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
         let local_name_len = read_u16_le(zip_buf, local_offset + 26)? as usize;
         let local_extra_len = read_u16_le(zip_buf, local_offset + 28)? as usize;
         let data_start = local_offset
-            .checked_add(30 + local_name_len + local_extra_len)
+            .checked_add(30)
+            .and_then(|v| v.checked_add(local_name_len))
+            .and_then(|v| v.checked_add(local_extra_len))
             .ok_or_else(|| FitToolError::bad_request("ZIP 偏移溢出"))?;
         let data_end = data_start
             .checked_add(comp_size)
@@ -209,9 +233,12 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
             .get(data_start..data_end)
             .ok_or_else(|| FitToolError::bad_request(format!("ZIP 数据区越界：{name}")))?;
 
+        let remaining_budget = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_uncompressed);
+        let entry_cap = MAX_ZIP_ENTRY_BYTES.min(remaining_budget);
+
         let data = match method {
             0 => {
-                if raw_data.len() > MAX_ZIP_ENTRY_BYTES {
+                if raw_data.len() > entry_cap {
                     return Err(FitToolError::bad_request(format!("ZIP 条目过大：{name}")));
                 }
                 raw_data.to_vec()
@@ -219,11 +246,11 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
             8 => {
                 let mut decoder = DeflateDecoder::new(raw_data);
                 let mut out = Vec::new();
-                let mut limited = (&mut decoder).take((MAX_ZIP_ENTRY_BYTES + 1) as u64);
+                let mut limited = (&mut decoder).take((entry_cap + 1) as u64);
                 limited
                     .read_to_end(&mut out)
                     .map_err(|_| FitToolError::bad_request(format!("ZIP 解压失败：{name}")))?;
-                if out.len() > MAX_ZIP_ENTRY_BYTES {
+                if out.len() > entry_cap {
                     return Err(FitToolError::bad_request(format!("ZIP 解压体积超过安全上限：{name}")));
                 }
                 out
@@ -235,6 +262,10 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
             }
         };
 
+        if crc32(&data) != expected_crc {
+            return Err(FitToolError::bad_request(format!("ZIP 条目校验失败（CRC 不匹配）：{name}")));
+        }
+
         total_uncompressed = total_uncompressed.saturating_add(data.len());
         if total_uncompressed > MAX_ZIP_TOTAL_BYTES {
             return Err(FitToolError::bad_request("ZIP 总解压体积超过安全上限"));
@@ -242,7 +273,10 @@ pub fn unzip_buffer(zip_buf: &[u8]) -> Result<Vec<ZipEntry>> {
 
         entries.push(ZipEntry { name, data });
         cursor = cursor
-            .checked_add(46 + name_len + extra_len + comment_len)
+            .checked_add(46)
+            .and_then(|v| v.checked_add(name_len))
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
             .ok_or_else(|| FitToolError::bad_request("ZIP 中央目录指针溢出"))?;
     }
 
@@ -276,5 +310,17 @@ mod tests {
         assert_eq!(unzipped[0].name, entries[0].name);
         assert_eq!(unzipped[0].data, entries[0].data);
         assert_eq!(unzipped[1].data, entries[1].data);
+    }
+
+    #[test]
+    fn unzip_rejects_corrupted_crc() {
+        let mut zipped = zip_store(&[ZipEntry {
+            name: "a.fit".into(),
+            data: b"original payload bytes".to_vec(),
+        }]);
+        // Flip one byte inside the stored payload
+        let payload_pos = 30 + "a.fit".len();
+        zipped[payload_pos] ^= 0xff;
+        assert!(unzip_buffer(&zipped).is_err());
     }
 }

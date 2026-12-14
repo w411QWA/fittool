@@ -120,7 +120,7 @@ pub fn build_app(config: ServerConfig) -> (Router, Arc<AppState>) {
         .layer(middleware::from_fn(cors_middleware))
         .with_state(state.clone());
 
-    state.phone.set_router(router.clone());
+    state.phone.set_router(routes::phone_locate::lan_https_router(state.clone()));
     (router, state)
 }
 

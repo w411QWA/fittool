@@ -116,7 +116,7 @@ export function initGenerator(ctx) {
     const tipEl = document.getElementById("saveCfgTip");
     if (tipEl) {
       const dirText = cfg.saveRoot || "桌面\\跑步文件夹（默认）";
-      const modeText = cfg.saveMode === "zip" ? "打包 ZIP（FitTool-导出.zip）" : "文件夹分类";
+      const modeText = cfg.saveMode === "zip" ? "打包 ZIP（PaceLab-导出.zip）" : "文件夹分类";
       tipEl.textContent = `当前：${dirText} · 方式：${modeText}`;
     }
   }
@@ -457,10 +457,10 @@ export function initGenerator(ctx) {
     if (!el || !data) return;
     const km = (data.totalDistanceMeters || 0) / 1000;
     const dur = Math.round(data.totalDurationSec || 0);
-    const paceSec = km > 0 ? dur / km : 0;
+    const paceRounded = km > 0 ? Math.round(dur / km) : 0;
     const paceStr =
-      paceSec > 0
-        ? `${Math.floor(paceSec / 60)}'${String(Math.round(paceSec % 60)).padStart(2, "0")}"`
+      paceRounded > 0
+        ? `${Math.floor(paceRounded / 60)}'${String(paceRounded % 60).padStart(2, "0")}"`
         : "--";
     const h = Math.floor(dur / 3600);
     const m = Math.floor((dur % 3600) / 60);
@@ -542,9 +542,9 @@ export function initGenerator(ctx) {
     const t = Math.max(0, sample.timeSec || 0);
     const min = Math.floor(t / 60);
     const sec = Math.floor(t % 60);
-    const paceSec = 1000 / (sample.speed > 0 ? sample.speed : 0.01);
-    const pMin = Math.floor(paceSec / 60);
-    const pSec = Math.round(paceSec % 60);
+    const paceRounded = Math.round(1000 / (sample.speed > 0 ? sample.speed : 0.01));
+    const pMin = Math.floor(paceRounded / 60);
+    const pSec = paceRounded % 60;
     el.textContent = `时间 ${min}:${String(sec).padStart(2, "0")}  配速 ${pMin}'${String(pSec).padStart(2, "0")}"/km  心率 ${Math.round(sample.heartRate || 0)} bpm`;
   }
 
@@ -556,7 +556,7 @@ export function initGenerator(ctx) {
 
   function startPreviewPlayback() {
     const samples = previewData?.samples || [];
-    if (!samples.length) return;
+    if (samples.length < 2) return;
     const n = samples.length;
     const totalSec = samples[n - 1].timeSec || 1;
     const playSec = Math.max(15, Math.min(45, totalSec / 30));
@@ -628,17 +628,26 @@ export function initGenerator(ctx) {
     };
   }
 
+  let previewReqSeq = 0;
+  let previewAbort = null;
+
   async function previewActivity() {
     const pts = editor.getPoints();
     if (pts.length < 2) return updateMessage("请至少在地图上选择两个点形成轨迹", true);
     const row = readFirstExportRow();
     if (row.error) return updateMessage(row.error, true);
 
+    if (previewAbort) previewAbort.abort();
+    const mySeq = ++previewReqSeq;
+    const ac = new AbortController();
+    previewAbort = ac;
+
     updateMessage("正在生成预览，请稍候...");
     try {
       const resp = await fetch("/api/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
         body: JSON.stringify({
           startTime: row.startDate.toISOString(),
           points: editor.pointsToWgs84(pts),
@@ -651,11 +660,13 @@ export function initGenerator(ctx) {
           ...collectExtraParams(),
         }),
       });
+      if (mySeq !== previewReqSeq) return;
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         return updateMessage(err.error || "预览失败", true);
       }
       const data = await resp.json();
+      if (mySeq !== previewReqSeq) return;
       renderPreviewCharts(data);
       renderDataSummary(data);
       updateMessage(
@@ -681,6 +692,7 @@ export function initGenerator(ctx) {
         startPreviewPlayback();
       }
     } catch (err) {
+      if (mySeq !== previewReqSeq || (err && err.name === "AbortError")) return;
       console.error(err);
       updateMessage("预览请求失败，请稍后重试", true);
     }
@@ -762,6 +774,26 @@ export function initGenerator(ctx) {
 
     const extra = collectExtraParams();
 
+    // Pre-validate all batch rows before starting any export
+    const validatedRows = [];
+    for (let i = 0; i < count; i++) {
+      if (!times[i]?.value) return updateMessage(`请为第 ${i + 1} 份设置开始日期时间`, true);
+      const startDate = new Date(times[i].value);
+      if (Number.isNaN(startDate.getTime())) {
+        return updateMessage(`第 ${i + 1} 份的开始时间无效`, true);
+      }
+      const pMin = parseInt(mins[i].value, 10);
+      const pSec = parseInt(secs[i].value, 10) || 0;
+      if (!Number.isFinite(pMin) || pMin <= 0 || pSec < 0 || pSec > 59) {
+        return updateMessage(`第 ${i + 1} 份的配速无效（分钟 1-30，秒 0-59）`, true);
+      }
+      validatedRows.push({
+        startDate,
+        paceSec: pMin * 60 + pSec,
+        paceJit: parseFloat(jits[i].value) || 0,
+      });
+    }
+
     const savedPaths = [];
     const distancesKm = [];
     const usedLapsList = [];
@@ -774,18 +806,7 @@ export function initGenerator(ctx) {
     try {
       for (let i = 0; i < count; i++) {
         updateMessage(`正在生成第 ${i + 1}/${count} 个 FIT 文件，请稍候...`);
-        if (!times[i]?.value) return updateMessage(`请为第 ${i + 1} 份设置开始日期时间`, true);
-        const startDate = new Date(times[i].value);
-        if (Number.isNaN(startDate.getTime())) {
-          return updateMessage(`第 ${i + 1} 份的开始时间无效`, true);
-        }
-        const pMin = parseInt(mins[i].value, 10);
-        const pSec = parseInt(secs[i].value, 10) || 0;
-        if (!Number.isFinite(pMin) || pMin <= 0 || pSec < 0 || pSec > 59) {
-          return updateMessage(`第 ${i + 1} 份的配速无效（分钟 1-30，秒 0-59）`, true);
-        }
-        const paceSec = pMin * 60 + pSec;
-        const paceJit = parseFloat(jits[i].value) || 0;
+        const { startDate, paceSec, paceJit } = validatedRows[i];
 
         let variantPts = pts;
         let startFraction;
@@ -867,15 +888,40 @@ export function initGenerator(ctx) {
         const a = document.createElement("a");
         a.href = url;
         const nameHdr = resp.headers.get("X-File-Name");
-        a.download = nameHdr
-          ? decodeURIComponent(nameHdr)
-          : count > 1
-            ? `run_${i + 1}.fit`
-            : "run.fit";
+        let downloadName = count > 1 ? `run_${i + 1}.fit` : "run.fit";
+        if (nameHdr) {
+          try {
+            downloadName = decodeURIComponent(nameHdr);
+          } catch {
+            downloadName = nameHdr;
+          }
+        }
+        a.download = downloadName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => window.URL.revokeObjectURL(url), 4000);
+
+        // Remember recent FIT in localStorage so desktop Codoon tool's one-click import works too
+        if (blob.size <= 1_200_000) {
+          try {
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            let bin = "";
+            for (let k = 0; k < buf.length; k += 0x8000) {
+              bin += String.fromCharCode.apply(null, buf.subarray(k, k + 0x8000));
+            }
+            const b64 = btoa(bin);
+            const RKEY = "ft_recent_generated_fits_v1";
+            const prev = JSON.parse(localStorage.getItem(RKEY) || "[]");
+            const arr = Array.isArray(prev) ? prev : [];
+            const next = [{ name: downloadName, data: b64, time: Date.now() }]
+              .concat(arr.filter((x) => x && x.name !== downloadName))
+              .slice(0, 3);
+            localStorage.setItem(RKEY, JSON.stringify(next));
+          } catch {
+            // ignore quota errors
+          }
+        }
       }
 
       if (savedPaths.length) {

@@ -17,7 +17,9 @@ use std::alloc::{alloc, dealloc, Layout};
 #[no_mangle]
 pub extern "C" fn fittool_alloc(len: usize) -> *mut u8 {
     let size = len.max(1);
-    let layout = Layout::from_size_align(size, 1).expect("valid layout");
+    let Ok(layout) = Layout::from_size_align(size, 1) else {
+        return std::ptr::null_mut();
+    };
     unsafe { alloc(layout) }
 }
 
@@ -27,7 +29,9 @@ pub extern "C" fn fittool_dealloc(ptr: *mut u8, len: usize) {
         return;
     }
     let size = len.max(1);
-    let layout = Layout::from_size_align(size, 1).expect("valid layout");
+    let Ok(layout) = Layout::from_size_align(size, 1) else {
+        return;
+    };
     unsafe { dealloc(ptr, layout) }
 }
 
@@ -216,8 +220,20 @@ pub extern "C" fn fittool_invoke(
     req_ptr: *const u8,
     req_len: usize,
 ) -> u64 {
-    let op_bytes = unsafe { std::slice::from_raw_parts(op_ptr, op_len) };
-    let req_bytes = unsafe { std::slice::from_raw_parts(req_ptr, req_len) };
+    let op_bytes = if op_len == 0 {
+        &[][..]
+    } else if op_ptr.is_null() {
+        return pack_bytes(b"{\"ok\":false,\"error\":\"op pointer is null\"}".to_vec());
+    } else {
+        unsafe { std::slice::from_raw_parts(op_ptr, op_len) }
+    };
+    let req_bytes = if req_len == 0 {
+        &b"{}"[..]
+    } else if req_ptr.is_null() {
+        return pack_bytes(b"{\"ok\":false,\"error\":\"req pointer is null\"}".to_vec());
+    } else {
+        unsafe { std::slice::from_raw_parts(req_ptr, req_len) }
+    };
 
     let resp_json = match (std::str::from_utf8(op_bytes), serde_json::from_slice::<Value>(req_bytes)) {
         (Ok(op), Ok(req)) => match dispatch(op, req) {
@@ -229,10 +245,14 @@ pub extern "C" fn fittool_invoke(
     };
 
     let bytes = serde_json::to_vec(&resp_json).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
-    let len = bytes.len();
-    let ptr = fittool_alloc(len);
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, len);
-    }
+    drop(resp_json);
+    pack_bytes(bytes)
+}
+
+fn pack_bytes(bytes: Vec<u8>) -> u64 {
+    let mut boxed = bytes.into_boxed_slice();
+    let ptr = boxed.as_mut_ptr();
+    let len = boxed.len();
+    std::mem::forget(boxed);
     ((ptr as u64) << 32) | (len as u64)
 }

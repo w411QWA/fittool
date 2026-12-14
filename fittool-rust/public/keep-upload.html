@@ -710,6 +710,19 @@
         // 第一页逻辑
         let pendingDeleteIds = [];
 
+        function escapeHtml(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        async function parseJsonResp(r) {
+            const d = await r.json().catch(() => null);
+            if (!r.ok) {
+                throw new Error((d && (d.msg || d.error)) || ('请求失败（HTTP ' + r.status + '）'));
+            }
+            if (!d) throw new Error('服务端返回了无效响应');
+            return d;
+        }
+
         function fetchRecords1() {
             const token = document.getElementById('myToken').value;
             if (!token) {
@@ -722,42 +735,43 @@
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({token})
-            }).then(r => r.json()).then(data => {
+            }).then(parseJsonResp).then(data => {
                 if (data.ok) {
                     showStatus('status1', `拉取成功，共${data.records.length}条记录`, 'success');
                     const listEl = document.getElementById('recordsList1');
                     listEl.style.display = 'block';
-                    listEl.innerHTML = '';
-                    data.records.forEach((rec, idx) => {
-                        listEl.innerHTML += `<div class="record-item">
-                            <input type="checkbox" value="${rec.id}" checked>
-                            <span>${rec.date} | ${rec.distance} | ${rec.nameSuffix}</span>
-                        </div>`;
-                    });
+                    listEl.innerHTML = data.records.map(rec =>
+                        `<div class="record-item"><input type="checkbox" value="${escapeHtml(rec.id)}" checked><span>${escapeHtml(rec.date)} | ${escapeHtml(rec.distance)} | ${escapeHtml(rec.nameSuffix)}</span></div>`
+                    ).join('');
                     log('log1', `拉取成功，共${data.records.length}条记录`);
                 } else {
                     showStatus('status1', '拉取失败: ' + data.msg, 'error');
                     log('log1', '拉取失败: ' + data.msg);
                 }
             }).catch(e => {
-                showStatus('status1', '服务未启动或网络异常', 'error');
-                log('log1', '错误: 服务未启动或网络异常');
+                const msg = (e && e.message) || '服务未启动或网络异常';
+                showStatus('status1', msg, 'error');
+                log('log1', '错误: ' + msg);
             });
         }
 
+        let convertingBatch1 = false;
         function batchConvertAndUpload1() {
+            if (convertingBatch1) return;
             const checked = document.querySelectorAll('#recordsList1 input:checked');
             if (checked.length === 0) {
                 showStatus('status1', '请先选择要转换的记录', 'error');
                 return;
             }
+            if (!confirm(`将把选中的 ${checked.length} 条导入记录改写成 Keep App 原生记录（时间前移 30 秒）。Keep 判重会删掉原来那条，等于替换原记录，确定继续吗？`)) return;
+
+            convertingBatch1 = true;
             const progressContainer = document.getElementById('progressContainer1');
             const progressBar = document.getElementById('progressBar1');
             progressContainer.style.display = 'block';
             progressBar.style.width = '0%';
             progressBar.textContent = '0%';
 
-            if (!confirm(`将把选中的 ${checked.length} 条导入记录改写成 Keep App 原生记录（时间前移 30 秒）。Keep 判重会删掉原来那条，等于替换原记录，确定继续吗？`)) return;
             showStatus('status1', `正在转换${checked.length}条记录，时间倒退30秒...`, 'info');
             log('log1', `开始批量转换${checked.length}条记录...`);
 
@@ -778,19 +792,21 @@
                     log_ids: ids,
                     shift_seconds: 30
                 })
-            }).then(r => r.json()).then(data => {
+            }).then(parseJsonResp).then(data => {
                 clearInterval(progressTimer);
+                convertingBatch1 = false;
                 progressBar.style.width = '100%';
                 progressBar.textContent = '100%';
                 setTimeout(() => progressContainer.style.display = 'none', 2000);
 
                 if (data.ok) {
                     const failText = data.failed > 0 ? `，失败${data.failed}条` : '';
-                    showStatus('status1', `转换完成！成功${data.success}条${failText}，可点下方「删除原导入记录」`, 'success');
-                    log('log1', `批量转换完成，成功${data.success}条${failText}`);
-                    pendingDeleteIds = ids;
+                    const failedSet = new Set(Array.isArray(data.failedIds) ? data.failedIds.map(String) : []);
+                    pendingDeleteIds = ids.filter(id => !failedSet.has(String(id)));
                     const dw = document.getElementById('deleteWrap1');
-                    if (dw) dw.style.display = 'block';
+                    if (dw) dw.style.display = pendingDeleteIds.length > 0 ? 'block' : 'none';
+                    showStatus('status1', `转换完成！成功${data.success}条${failText}${pendingDeleteIds.length > 0 ? '，可点下方「删除原导入记录」' : ''}`, data.success > 0 ? 'success' : 'error');
+                    log('log1', `批量转换完成，成功${data.success}条${failText}`);
                     fetchRecords1();
                 } else {
                     showStatus('status1', '转换失败: ' + data.msg, 'error');
@@ -798,9 +814,11 @@
                 }
             }).catch(e => {
                 clearInterval(progressTimer);
+                convertingBatch1 = false;
                 progressContainer.style.display = 'none';
-                showStatus('status1', '服务未启动或网络异常', 'error');
-                log('log1', '错误: 服务未启动或网络异常');
+                const msg = (e && e.message) || '服务未启动或网络异常';
+                showStatus('status1', msg, 'error');
+                log('log1', '错误: ' + msg);
             });
         }
 
@@ -830,7 +848,7 @@
                     token: token,
                     log_ids: ids
                 })
-            }).then(r => r.json()).then(data => {
+            }).then(parseJsonResp).then(data => {
                 if (data.ok) {
                     const failText = data.failedCount > 0 ? `，失败${data.failedCount}条` : '';
                     showStatus('status1', `删除完成：成功${data.count}条${failText}`, 'success');
@@ -843,126 +861,10 @@
                     if (wrap) wrap.style.display = 'block';
                 }
             }).catch(e => {
-                showStatus('status1', '服务未启动或网络异常', 'error');
-                log('log1', '错误: 服务未启动或网络异常');
+                const msg = (e && e.message) || '服务未启动或网络异常';
+                showStatus('status1', msg, 'error');
+                log('log1', '错误: ' + msg);
                 if (wrap) wrap.style.display = 'block';
-            });
-        }
-
-        // 第二页逻辑
-        function fetchRecords2() {
-            const token = document.getElementById('myToken2').value;
-            if (!token) {
-                showStatus('status2', '请先输入你的Token', 'error');
-                return;
-            }
-            showStatus('status2', '正在拉取你的记录...', 'info');
-            log('log2', '正在拉取你的记录...');
-            keepApi('/get_records', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({token})
-            }).then(r => r.json()).then(data => {
-                if (data.ok) {
-                    showStatus('status2', `拉取成功，共${data.records.length}条记录`, 'success');
-                    const listEl = document.getElementById('recordsList2');
-                    listEl.style.display = 'block';
-                    listEl.innerHTML = '';
-                    data.records.forEach((rec, idx) => {
-                        listEl.innerHTML += `<div class="record-item">
-                            <input type="checkbox" value="${rec.id}">
-                            <span>${rec.date} | ${rec.distance} | ${rec.nameSuffix}</span>
-                        </div>`;
-                    });
-                    log('log2', `拉取成功，共${data.records.length}条记录`);
-                } else {
-                    showStatus('status2', '拉取失败: ' + data.msg, 'error');
-                    log('log2', '拉取失败: ' + data.msg);
-                }
-            }).catch(e => {
-                showStatus('status2', '服务未启动或网络异常', 'error');
-                log('log2', '错误: 服务未启动或网络异常');
-            });
-        }
-
-        function saveTemplate() {
-            const checked = document.querySelectorAll('#recordsList2 input:checked');
-            if (checked.length === 0) {
-                showStatus('status2', '请先选择要保存的记录', 'error');
-                return;
-            }
-            showStatus('status2', '正在转换并保存模板到数据转化文件夹...', 'info');
-            log('log2', '正在转换并保存模板...');
-            const ids = Array.from(checked).map(cb => cb.value);
-            keepApi('/save_template', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    token: document.getElementById('myToken2').value,
-                    log_ids: ids
-                })
-            }).then(r => r.json()).then(data => {
-                if (data.ok) {
-                    showStatus('status2', `保存成功！已保存${data.count}条模板到数据转化文件夹`, 'success');
-                    log('log2', `保存成功，共${data.count}条模板`);
-                } else {
-                    showStatus('status2', '保存失败: ' + data.msg, 'error');
-                    log('log2', '保存失败: ' + data.msg);
-                }
-            }).catch(e => {
-                showStatus('status2', '服务未启动或网络异常', 'error');
-                log('log2', '错误: 服务未启动或网络异常');
-            });
-        }
-
-        function uploadToClient() {
-            const clientToken = document.getElementById('clientToken').value;
-            if (!clientToken) {
-                showStatus('status2', '请先输入客户Token', 'error');
-                return;
-            }
-            const progressContainer = document.getElementById('progressContainer2');
-            const progressBar = document.getElementById('progressBar2');
-            progressContainer.style.display = 'block';
-            progressBar.style.width = '0%';
-            progressBar.textContent = '0%';
-
-            showStatus('status2', '正在上传模板到客户账号...', 'info');
-            log('log2', '正在上传到客户账号...');
-
-            let progress = 0;
-            const progressTimer = setInterval(() => {
-                progress += Math.random() * 15;
-                if (progress >= 90) progress = 90;
-                progressBar.style.width = progress + '%';
-                progressBar.textContent = Math.round(progress) + '%';
-            }, 500);
-
-            keepApi('/upload_template_to_client', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    client_token: clientToken,
-                    src_token: document.getElementById('myToken').value
-                })
-            }).then(r => r.json()).then(data => {
-                clearInterval(progressTimer);
-                progressBar.style.width = '100%';
-                progressBar.textContent = '100%';
-                setTimeout(() => progressContainer.style.display = 'none', 2000);
-
-                if (data.ok) {
-                    showStatus('status2', `上传成功！已上传${data.count}条记录到客户账号`, 'success');
-                    log('log2', `上传成功，共${data.count}条`);
-                } else {
-                    showStatus('status2', '上传失败: ' + data.msg, 'error');
-                    log('log2', '上传失败: ' + data.msg);
-                }
-            }).catch(e => {
-                clearInterval(progressTimer);
-                progressContainer.style.display = 'none';
-                showStatus('status2', '服务未启动或网络异常', 'error');
-                log('log2', '错误: 服务未启动或网络异常');
             });
         }
 
@@ -985,7 +887,7 @@
                     const pwdExp = tokenExpiryText(data.token);
                     showStatus('pwdTokenResult', `登录成功！${saveTip}Token 已复制到剪贴板（${pwdExp}）`, 'success');
                     showToken('pwdTokenBox', data.token);
-                    navigator.clipboard.writeText(data.token);
+                    navigator.clipboard?.writeText(data.token).catch(() => {});
                 } else {
                     showStatus('pwdTokenResult', '登录失败: ' + data.msg, 'error');
                 }
@@ -1040,7 +942,7 @@
                     const smsExp = tokenExpiryText(data.token);
                     showStatus('smsTokenResult', `登录成功！${saveTip}Token 已复制到剪贴板（${smsExp}）${shortNote}`, 'success');
                     showToken('smsTokenBox', data.token);
-                    navigator.clipboard.writeText(data.token);
+                    navigator.clipboard?.writeText(data.token).catch(() => {});
                 } else {
                     showStatus('smsTokenResult', '登录失败: ' + data.msg, 'error');
                 }
@@ -1152,7 +1054,8 @@
                 added++;
             }
             if (zero) {
-                showStatus('status4', '有 ' + zero + ' 个文件是 0 字节（从压缩包里直接拖出来的文件读不到内容）：请先把 .fit 解压到文件夹再拖，或者直接拖整个 .zip 上来', 'error');
+                showStatus('status4', (added ? `已添加 ${added} 个有效文件；但有 ` : '有 ') + zero + ' 个文件是 0 字节（从压缩包里直接拖出来的文件读不到内容）：请先把 .fit 解压到文件夹再拖，或者直接拖整个 .zip 上来', 'error');
+                renderDirectFiles();
                 return;
             }
             if (skipped) {
@@ -1172,15 +1075,11 @@
                 listEl.innerHTML = '';
                 return;
             }
-            listEl.innerHTML = '';
-            directFiles.forEach((f, idx) => {
+            listEl.innerHTML = directFiles.map((f, idx) => {
                 const isZip = f.name.toLowerCase().endsWith('.zip');
                 const sizeTxt = f.size >= 1024 * 1024 ? (f.size / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB';
-                listEl.innerHTML += `<div class="file-chip">
-                    <span>${isZip ? '📦 ' : ''}${f.name} | ${sizeTxt}${isZip ? '（ZIP 将解压全部 FIT 分发）' : ''}</span>
-                    <span class="rm" onclick="removeDirectFile(${idx})">×</span>
-                </div>`;
-            });
+                return `<div class="file-chip"><span>${isZip ? '📦 ' : ''}${escapeHtml(f.name)} | ${sizeTxt}${isZip ? '（ZIP 将解压全部 FIT 分发）' : ''}</span><span class="rm" onclick="removeDirectFile(${idx})">×</span></div>`;
+            }).join('');
         }
 
         function removeDirectFile(idx) {
@@ -1193,8 +1092,8 @@
                 const reader = new FileReader();
                 reader.onload = () => {
                     const result = reader.result;
-                    const b64 = (typeof result === 'string' && result.indexOf('base64,') >= 0) ? result.split('base64,')[1] : result;
-                    resolve(b64);
+                    const idx = typeof result === 'string' ? result.indexOf('base64,') : -1;
+                    resolve(idx >= 0 ? result.slice(idx + 7) : result);
                 };
                 reader.onerror = () => reject(new Error('读取文件失败'));
                 reader.readAsDataURL(file);
@@ -1202,6 +1101,11 @@
         }
 
         let lastPayload = null;
+        let keepUploading = false;
+
+        function newJobId() {
+            return (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'j' + Date.now() + Math.random().toString(36).slice(2));
+        }
 
         function showRetryBtn(show) {
             const box = document.getElementById('retryBox4');
@@ -1209,36 +1113,45 @@
         }
 
         function retrySuspects() {
-            if (!lastPayload) {
-                showStatus('status4', '没有可补传的批次', 'error');
+            if (keepUploading) return;
+            if (!lastPayload || !lastPayload.files || !lastPayload.files.length) {
+                showStatus('status4', '没有可补传的未确认文件', 'error');
                 return;
             }
-            showStatus('status4', '正在原样补传上一次的批次...', 'info');
-            log('log4', '补传：原样重新提交上一次的文件（时间戳不变）...');
+            keepUploading = true;
+            const retryPayload = { ...lastPayload, jobId: newJobId() };
+            showStatus('status4', `正在原样补传 ${retryPayload.files.length} 个未确认文件...`, 'info');
+            log('log4', `补传：原样重新提交 ${retryPayload.files.length} 个未确认文件（时间戳不变）...`);
             keepApi('/upload_fit', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(lastPayload)
-            }).then(r => r.json()).then(d => {
+                body: JSON.stringify(retryPayload)
+            }).then(parseJsonResp).then(d => {
                 if (!d.ok) {
                     showStatus('status4', '补传失败：' + (d.msg || '未知错误'), 'error');
                     return;
                 }
-                const vf = (d.results || []).filter(r => r.verifyFailed).length;
-                if (vf) {
-                    showStatus('status4', `补传后仍有 ${vf} 个文件未识别到，请直接进 Keep 账号核对（可能是同日上限或判重）`, 'error');
-                    log('log4', `✗ 补传后仍未识别 ${vf} 个文件`);
+                const vfList = (d.results || []).filter(r => r.verifyFailed || !r.ok);
+                if (vfList.length) {
+                    const vfNames = new Set(vfList.map(r => r.name));
+                    lastPayload = { ...retryPayload, files: retryPayload.files.filter(f => vfNames.has(f.name)) };
+                    showStatus('status4', `补传后仍有 ${vfList.length} 个文件未识别到，请直接进 Keep 账号核对（可能是同日上限或判重）`, 'error');
+                    log('log4', `✗ 补传后仍未识别 ${vfList.length} 个文件`);
                 } else {
                     showStatus('status4', `补传完成，已核对 ${d.success} 条写入账号`, 'success');
                     log('log4', `✓ 补传完成，账号写入 ${d.success} 条`);
+                    lastPayload = null;
                     showRetryBtn(false);
                 }
-            }).catch(() => {
-                showStatus('status4', '补传请求失败', 'error');
+            }).catch(e => {
+                showStatus('status4', '补传请求失败：' + ((e && e.message) || '网络异常'), 'error');
+            }).finally(() => {
+                keepUploading = false;
             });
         }
 
         async function uploadFitsDirect() {
+            if (keepUploading) return;
             const token = document.getElementById('clientTokenDirect').value;
             if (!token) {
                 showStatus('status4', '请先输入客户 Token', 'error');
@@ -1253,6 +1166,7 @@
                 showStatus('status4', '请先拖入 FIT 或 ZIP 文件', 'error');
                 return;
             }
+            keepUploading = true;
             const progressContainer = document.getElementById('progressContainer4');
             const progressBar = document.getElementById('progressBar4');
             progressContainer.style.display = 'block';
@@ -1265,9 +1179,8 @@
             const payload = {
                 client_token: token,
                 files: [],
-                jobId: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'j' + Date.now() + Math.random().toString(36).slice(2))
+                jobId: newJobId()
             };
-            lastPayload = payload;
             showRetryBtn(false);
             for (const f of directFiles) {
                 try {
@@ -1283,6 +1196,7 @@
                 }
             }
             if (payload.files.length === 0) {
+                keepUploading = false;
                 progressContainer.style.display = 'none';
                 showStatus('status4', '没有可上传的文件：选中的文件读出来是 0 字节。如果是从压缩包里直接拖出来的，请先解压到文件夹再拖，或直接把整个 .zip 拖进来', 'error');
                 return;
@@ -1293,9 +1207,12 @@
             log('log4', '上传结束会等 2 秒回查账号；没查到的自动按原时间重导一遍，仍查不到会标「未确认」并可一键补传');
 
             let progress = 0;
+            let uploadDone = false;
             const progressTimer = setInterval(async () => {
+                if (uploadDone) return;
                 try {
                     const r = await keepApi('/upload_progress?jobId=' + encodeURIComponent(payload.jobId || '')).then(x => x.json());
+                    if (uploadDone) return;
                     if (r && r.ok && r.total) {
                         const pct = Math.min(99, Math.round((r.done || 0) / r.total * 100));
                         progressBar.style.width = pct + '%';
@@ -1305,6 +1222,7 @@
                         return;
                     }
                 } catch (e) {}
+                if (uploadDone) return;
                 progress += Math.random() * 4;
                 if (progress >= 90) progress = 90;
                 progressBar.style.width = progress + '%';
@@ -1315,7 +1233,8 @@
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
-            }).then(r => r.json()).then(data => {
+            }).then(parseJsonResp).then(data => {
+                uploadDone = true;
                 clearInterval(progressTimer);
                 progressBar.style.width = '100%';
                 progressBar.textContent = '100%';
@@ -1332,16 +1251,20 @@
                         }
                     });
                     if (data.autoRetried > 0) log('log4', `（${data.autoRetried} 条首次未查到，已按原时间自动重导一遍）`);
-                    const verFail = results.filter(r => r.verifyFailed);
+                    const verFail = results.filter(r => r.verifyFailed || !r.ok);
                     if (verFail.length) {
+                        const suspectNames = new Set(verFail.map(r => r.name));
+                        lastPayload = { ...payload, files: payload.files.filter(f => suspectNames.has(f.name)) };
                         const names = verFail.map(r => r.name).join('、');
-                        showStatus('status4', `还有 ${verFail.length} 个文件暂未在账号里查到（${names}）：请刷新 Keep 核对，确实缺了再点「补传未确认」`, 'info');
+                        showStatus('status4', `还有 ${verFail.length} 个文件暂未在账号里查到或失败（${names}）：请刷新 Keep 核对，确实缺了再点「补传未确认」`, 'info');
                         log('log4', `✗ 重导后仍未识别（未确认）→ ${names}`);
-                        showRetryBtn(true);
+                        showRetryBtn(lastPayload.files.length > 0);
                     } else if (data.verifyUnknown) {
+                        lastPayload = null;
                         showStatus('status4', `上传完成！成功分发 ${data.success} 条记录${failText}`, 'success');
                         log('log4', `上传完成，共分发 ${data.success} 条记录${failText}（回查请求未成功，稍后进 Keep 确认）`);
                     } else {
+                        lastPayload = null;
                         showStatus('status4', `检查完成！已核对 ${data.success}/${data.received || data.success} 条写入账号${failText}`, 'success');
                         log('log4', `检查完成：提交 ${data.received || data.success} 条 → 账号核对写入 ${data.success} 条${failText}`);
                     }
@@ -1350,10 +1273,14 @@
                     log('log4', '上传失败: ' + (data.msg || '未知错误'));
                 }
             }).catch(e => {
+                uploadDone = true;
                 clearInterval(progressTimer);
                 progressContainer.style.display = 'none';
-                showStatus('status4', '服务未启动或网络异常', 'error');
-                log('log4', '错误: 服务未启动或网络异常');
+                const msg = (e && e.message) || '服务未启动或网络异常';
+                showStatus('status4', msg, 'error');
+                log('log4', '错误: ' + msg);
+            }).finally(() => {
+                keepUploading = false;
             });
         }
 

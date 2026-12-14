@@ -650,6 +650,15 @@ async fn delete_records(State(state): State<Arc<AppState>>, Json(body): Json<Val
     let mut deleted = Vec::new();
     let mut failed = Vec::new();
     for id in log_ids {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            failed.push(id);
+            continue;
+        }
         let ep = format!("/pd/v3/runninglog/{id}/stage");
         match client.request(reqwest::Method::PUT, &ep, None, None, false, true).await {
             Ok(resp) if resp.get("ok") == Some(&Value::Bool(true)) => deleted.push(id),
@@ -875,8 +884,21 @@ async fn upload_fit(State(state): State<Arc<AppState>>, Json(body): Json<Value>)
         }
 
         if let Some(msg) = item_err {
-            results.push(json!({ "name": item_name, "ok": false, "msg": msg }));
-            result_payloads.push(Vec::new());
+            if uploaded > 0 {
+                results.push(json!({
+                    "name": item_name,
+                    "ok": false,
+                    "uploaded": uploaded,
+                    "fits": fit_bufs.len(),
+                    "starts": starts_json,
+                    "skipped": [],
+                    "msg": format!("已上传 {uploaded}/{} 条后中断：{msg}", fit_bufs.len()),
+                }));
+                result_payloads.push(item_payloads);
+            } else {
+                results.push(json!({ "name": item_name, "ok": false, "msg": msg }));
+                result_payloads.push(Vec::new());
+            }
         } else {
             let mut obj = json!({
                 "name": item_name,

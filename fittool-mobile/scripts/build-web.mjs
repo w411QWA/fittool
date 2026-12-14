@@ -55,17 +55,18 @@ function ensureWasmArtifact() {
 
 async function bundleRuntime() {
   ensureWasmArtifact();
-  fs.mkdirSync(path.join(WWW_DIR, "js"), { recursive: true });
+  const jsDir = path.join(WWW_DIR, "js");
+  fs.mkdirSync(jsDir, { recursive: true });
+  fs.copyFileSync(WASM_DST, path.join(jsDir, "fittool_wasm.wasm"));
 
   await esbuild.build({
     entryPoints: [path.join(MOBILE_ROOT, "src/mobile-runtime.js")],
-    outfile: path.join(WWW_DIR, "js/mobile-runtime.js"),
+    outfile: path.join(jsDir, "mobile-runtime.js"),
     bundle: true,
     format: "iife",
     platform: "browser",
     target: ["chrome90", "safari15"],
     minify: true,
-    loader: { ".wasm": "binary" },
     define: {
       "process.env.NODE_ENV": '"production"',
     },

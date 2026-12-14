@@ -158,7 +158,7 @@ fn render_qr_svg(text: &str) -> Result<String, String> {
 
 fn build_tls_server_config(ip_list: &[String]) -> Result<Arc<rustls::ServerConfig>, String> {
     let mut params = CertificateParams::default();
-    params.distinguished_name.push(DnType::CommonName, "FitTool Local HTTPS");
+    params.distinguished_name.push(DnType::CommonName, "PaceLab Local HTTPS");
     params.key_usages = vec![
         KeyUsagePurpose::DigitalSignature,
         KeyUsagePurpose::KeyEncipherment,
@@ -426,4 +426,16 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/phone-locate/ping", post(ping_session))
         .route("/api/phone-locate/report", post(report_location))
         .route("/api/phone-locate/session/:sid", get(get_session))
+}
+
+/// Minimal isolated router exposed ONLY on the on-demand LAN HTTPS port for phone GPS reporting.
+/// Never exposes desktop UI, file archiving, Windows system controls, tile proxy, or Keep/Codoon APIs.
+pub fn lan_https_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/p", get(page_phone_locate))
+        .route("/phone-locate.html", get(page_phone_locate))
+        .route("/icon.ico", get(|| async { serve_embedded_path("icon.ico") }))
+        .route("/api/phone-locate/ping", post(ping_session))
+        .route("/api/phone-locate/report", post(report_location))
+        .with_state(state)
 }
